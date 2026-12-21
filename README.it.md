@@ -1,64 +1,92 @@
-# Azure Boards su Telegram
+# Azure DevOps Query Watcher
 
-[English](README.md) · [Scarica il progetto](https://github.com/DavideWasTaken/azure-devops-query-watcher/archive/refs/heads/main.zip)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/DavideWasTaken/azure-devops-query-watcher)
 
-Estrai lo ZIP. La guida si apre dal file locale. GitHub mostra il sorgente HTML nella pagina del file.
+[![Test](https://github.com/DavideWasTaken/azure-devops-query-watcher/actions/workflows/test.yml/badge.svg)](https://github.com/DavideWasTaken/azure-devops-query-watcher/actions/workflows/test.yml)
+[English](README.md) · [Scarica lo ZIP](https://github.com/DavideWasTaken/azure-devops-query-watcher/archive/refs/heads/main.zip)
 
-Apri **Avvio.html** nel browser. La pagina contiene il codice del Worker, prepara l'elenco delle query e genera un codice di abbinamento per la chat privata. Funziona anche senza installare Node.js. Dopo l'attivazione, il controllo si svolge interamente su Cloudflare.
+Ricevi un unico riepilogo nella tua chat privata Telegram quando nuovi ticket entrano nelle query salvate di Azure Boards. Un Worker su Cloudflare controlla le query ogni 30 minuti, anche a PC spento.
 
-Non incollare il PAT o il token del bot nella guida. Inseriscili come Secret nel tuo account Cloudflare. Prima di procedere con dati aziendali, verifica che sia consentito affidare le credenziali a Cloudflare e inviare alias e ID su Telegram.
-
-## Comportamento
-
-- Il Worker parte ai minuti 00 e 30. Non espone un gestore HTTP.
-- Per ogni query, la prima risposta valida diventa il punto di partenza. Un elenco vuoto è valido.
-- A ogni controllo confronta gli ID attuali con quelli della lettura precedente della stessa query. Riordini, cambi di stato che lasciano il ticket nella query e uscite non inviano messaggi.
-- Se un ID ricompare dopo un'assenza osservata, il bot lo segnala di nuovo. Un passaggio interamente tra due controlli non è rilevabile.
-- Per ciascun controllo con ingressi invia un solo messaggio. Lo stesso ticket può apparire sotto più alias. Se il messaggio supererebbe il limite Telegram, ogni gruppo riporta il conteggio e gli ID che entrano nello spazio disponibile.
-
-Esempio di riepilogo
+**Esempio** — Alle 09:00 la query Triage contiene #101 e #102. Alle 09:30 contiene #102 e #103. Il bot segnala #103 anche se il ticket è stato creato la settimana scorsa. Se #103 entra anche in Urgenti, appare sotto entrambi gli alias.
 
 ```text
 🎫 Nuovi ingressi
 
-Da valutare (2)
+Triage (1)
+#103
+
+Urgenti (2)
 #103  #109
-
-Urgenti (1)
-#109
 ```
 
-## Risorse e limiti
+La prima lettura valida di ogni query è silenziosa. Modifiche, riordini e uscite da soli non generano messaggi. Se il bot osserva l’uscita di un ticket, ne segnala il successivo rientro. I passaggi avvenuti interamente tra due controlli restano invisibili.
 
-| Nome | Uso |
-|---|---|
-| STATE | Namespace KV dedicato. La chiave telegram-chat contiene l'ID privato e snapshots contiene gli ID correnti per GUID di query. |
-| AZURE_PAT | Secret con il permesso Work Items Read in una sola organizzazione Azure DevOps Services. Rinnovalo prima della scadenza. |
-| TELEGRAM_TOKEN | Secret del bot dedicato creato con BotFather. Usa un bot senza webhook o altri programmi che consumano gli aggiornamenti. |
-| QUERIES | Secret contenente il testo JSON generato dalla guida. Ogni elemento ha alias, organization, project e id. |
-| PAIR_CODE | Secret necessario al primo abbinamento. Rimuovilo dopo il primo controllo riuscito. Non condividere il codice di abbinamento. |
+## Avvio rapido
 
-Usa query salvate su dev.azure.com di tipo **Flat list of work items**, accessibili al titolare del PAT ed eseguibili tramite [WIQL per ID](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/wiql/query-by-id?view=azure-devops-rest-7.1). Evita macro che richiedono il portale o un contesto di team assente. Le query possono appartenere a progetti diversi della stessa organizzazione. Il PAT può leggere anche altri work item accessibili all'utente.
+Se usi già la versione con KV, segui la [procedura di aggiornamento](#aggiornamento-da-kv). Per una nuova installazione scegli un solo metodo e usa un bot dedicato.
 
-Il limite configurato è 40 query entro 5 KB complessivi di JSON. Il [piano gratuito](https://developers.cloudflare.com/workers/platform/limits/) limita le chiamate esterne e la CPU. I risultati molto grandi o un alto numero di query possono esaurire i 10 ms di CPU per controllo. Le attese di rete sono escluse. Con 48 controlli al giorno il Worker effettua al massimo una scrittura dello storico per controllo e una per l'abbinamento iniziale, entro le [quote gratuite di KV](https://developers.cloudflare.com/kv/platform/pricing/).
+1. Crea un bot con [@BotFather](https://t.me/BotFather) tramite `/newbot`. Lascia disattivati i webhook e usa il bot solo per questo Worker.
+2. Crea un [PAT di Azure DevOps](https://learn.microsoft.com/it-it/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops) per una sola organizzazione con **Work Items → Read**. Imposta una scadenza. Scegli query salvate di tipo **elenco semplice** accessibili tramite [API per ID](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/wiql/query-by-id?view=azure-devops-rest-7.1).
+3. Estrai lo ZIP e apri **Avvio.html** nel browser. Questa guida offline genera l’elenco delle query e il codice di abbinamento. Inserisci un alias breve e l’URL di ogni query salvata. Usa **Copia QUERIES** e **Copia PAIR_CODE** quando richiesto. Tieni aperta la pagina fino all’invio del comando di abbinamento. Se la ricarichi il codice cambia.
+4. Premi **Deploy to Cloudflare** in alto. La [procedura guidata](https://developers.cloudflare.com/workers/platform/deploy-buttons/) copia il repository nel tuo account Git e configura un database D1 dedicato con il nome di collegamento `DB`. Inserisci i quattro Secret indicati sotto e completa la pubblicazione. Se manca un campo, aggiungilo come **Secret** in **Settings → Variables and Secrets**.
+5. Subito prima o dopo la pubblicazione usa **Copia comando** per inviare `/start <PAIR_CODE>` con il tuo codice nella **chat privata con il bot**. Tieni riservato il codice. Dopo la prima esecuzione invia `/status`. Quando il bot risponde, rimuovi il Secret `PAIR_CODE` e salva.
 
-## Diagnosi
+| Secret Cloudflare | Valore |
+| --- | --- |
+| `AZURE_PAT` | Token in sola lettura di Azure DevOps |
+| `TELEGRAM_TOKEN` | Token fornito da BotFather |
+| `QUERIES` | Elenco JSON dalla guida, fino a 40 query nella stessa organizzazione entro 5 KB complessivi |
+| `PAIR_CODE` | Codice casuale temporaneo di 32 caratteri esadecimali minuscoli |
 
-Guarda gli esiti di **Trigger Events → View events**. Un errore non invia notifiche Telegram. Evita Workers Traces e qualunque registrazione degli URL delle richieste esterne, perché il token del bot è nel percorso.
+[.dev.vars.example](.dev.vars.example) elenca i nomi dei Secret per la configurazione. Inserisci i token solo nei [Secret di Cloudflare](https://developers.cloudflare.com/workers/configuration/secrets/). Tienili fuori da guida, chat, sorgenti, log e segnalazioni GitHub.
 
-- **Abbinamento**. Usa la chat privata del bot nuovo. Invia il comando generato con lo stesso codice salvato nel Secret. Telegram conserva gli [aggiornamenti](https://core.telegram.org/bots/api#getupdates) al massimo 24 ore. Dopo l'abbinamento il Worker usa solo la chat salvata.
-- **Azure 401 o 403**. Verifica scadenza, permesso di lettura, organizzazione, accesso alla query ed eventuali restrizioni di rete. Una lettura fallita mantiene l'ultimo elenco valido. Le altre query continuano a essere controllate.
-- **Telegram**. Se manca la conferma di invio, lo storico non avanza. Il bot riprova al prossimo controllo per gli ingressi ancora presenti. Se Telegram ha consegnato il messaggio ma la conferma o la scrittura KV falliscono, un messaggio può ripetersi.
-- **Cambio elenco**. Sostituisci QUERIES con l'elenco completo aggiornato. Un nuovo GUID parte in silenzio. Modificare i filtri di una query già monitorata può produrre nuovi ingressi al controllo successivo.
+**Configurazione manuale** — Segui Avvio.html nel [pannello Cloudflare](https://dash.cloudflare.com/). Pubblica [worker.mjs](worker.mjs), collega un database D1 dedicato come `DB`, aggiungi i Secret e configura un solo [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) con `* * * * *`. Abbina la chat come al punto 5. Il Worker crea automaticamente la tabella `watcher`. Lascia disattivati workers.dev, gli URL di anteprima e Workers Traces.
 
-## Verifica tecnica
+## Comandi e avvisi
 
-Il file worker.mjs è lo stesso codice incorporato nella guida. Il file wrangler.jsonc serve per la verifica e per chi gestisce il Worker con Wrangler. Usa un solo metodo di pubblicazione per evitare due bot attivi. Per la normale configurazione dal pannello segui soltanto Avvio.html.
+Il Worker verifica i comandi su Telegram ogni minuto senza esporre un indirizzo HTTP pubblico. L’attivazione iniziale del [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) può richiedere fino a 15 minuti. Dopo l’abbinamento il bot risponde solo alla chat privata collegata, di norma entro il minuto successivo. I controlli su Azure partono ai minuti 00 e 30 di ogni ora e su richiesta.
 
-Da questa cartella con Node.js 22 o successivo puoi ripetere i test offline.
+| Comando | Risultato |
+| --- | --- |
+| `/status` | Mostra lo stato, l’ultimo controllo riuscito e le eventuali consegne dall’esito incerto. |
+| `/check` | Avvia un controllo aggiuntivo e risponde anche quando non ci sono novità. |
 
-```sh
-node --test test/watcher.test.mjs test/avvio.test.mjs
+Oltre alle risposte ai comandi e agli avvisi sul PAT, il bot segnala solo i nuovi ingressi. Al primo errore 401, 403 o reindirizzamento da Azure ricevi un avviso di accesso. Controlla scadenza, permessi e regole aziendali. Questi segnali da soli non dimostrano che il PAT sia scaduto.
+
+Variabili di testo facoltative nelle impostazioni del Worker
+
+| Variabile | Effetto |
+| --- | --- |
+| `SHOW_TITLES` | Con `true` include i titoli disponibili. Disattivata di default. |
+| `SHOW_LINKS` | Con `true` rende cliccabili gli ID su Telegram. Disattivata di default. |
+| `PAT_EXPIRES_ON` | Usa `YYYY-MM-DD` per ricevere un solo promemoria alla data indicata, in UTC. Aggiorna o rimuovi la data quando rinnovi il PAT. Gli avvisi di accesso funzionano anche senza questa data. |
+
+## Elenco delle query
+
+Nell’URL salvato `https://dev.azure.com/contoso/Backend/_queries/query/11111111-2222-4333-8444-555555555555` il GUID finale identifica la query. Ecco un esempio di `QUERIES`.
+
+```json
+[
+  {"alias":"Triage","organization":"contoso","project":"Backend","id":"11111111-2222-4333-8444-555555555555"},
+  {"alias":"Urgenti","organization":"contoso","project":"Mobile","id":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"}
+]
 ```
 
-I test usano dati fittizi, senza invii Telegram e senza accesso ad Azure DevOps. Il controllo della distribuzione con Wrangler usa `wrangler deploy --dry-run` e non pubblica il Worker.
+Per aggiungere o rimuovere query sostituisci tutto il Secret `QUERIES`. Cambiare un alias conserva lo storico. Modificare i filtri può far entrare ticket esistenti nei risultati. Rimuovere il trigger sospende sia i controlli sia i comandi.
+
+## Privacy e affidabilità
+
+- Verifica che l’azienda consenta l’uso di Cloudflare e Telegram. Il PAT può leggere altri ticket accessibili al titolare. Il riepilogo standard include alias, conteggi e ID. Attivando titoli o link condividi con Telegram il testo dei titoli o gli URL interni di Azure con il nome dell’organizzazione.
+- Lascia disattivata la registrazione degli URL in uscita. L’[API Telegram](https://core.telegram.org/bots/api#making-requests) include il token del bot nel percorso. Se il bot tace, controlla **Trigger Events → View events** e il codice di abbinamento.
+- Una lettura fallita mantiene l’ultimo risultato valido della query. Se Telegram rifiuta esplicitamente un invio, il Worker riprova al controllo Azure successivo anche per i ticket nel frattempo usciti. Il riepilogo mostra ogni ID una volta per query. Se l’esito è incerto o il salvataggio finale fallisce, controlla `/status`. Per evitare duplicati il Worker non ripete automaticamente quell’invio, quindi potresti perdere un messaggio.
+- D1 salva in una riga l’ID della chat, gli elenchi degli ID per query, gli ID in attesa e lo stato. Usa query leggere per rispettare il [limite di 2 MB per riga](https://developers.cloudflare.com/d1/platform/limits/) e il [tempo di CPU del piano gratuito](https://developers.cloudflare.com/workers/platform/limits/). Per elenchi lunghi il messaggio mostra i conteggi e abbrevia la lista degli ID.
+
+## Aggiornamento da KV
+
+Sospendi il vecchio trigger. Nello **stesso Worker** mantieni il collegamento al namespace KV originale come `STATE`, aggiungi un database D1 vuoto come `DB` e pubblica il codice aggiornato. Inserisci un solo trigger `* * * * *`. Alla prima inizializzazione il Worker importa `telegram-chat` e `snapshots` da KV. Prima di rimuovere il collegamento `STATE`, verifica la migrazione con `/status` nella chat esistente.
+
+## Test locali
+
+Esegui `node --test` con Node.js 22.13 o successivo. I test usano SQLite integrato e servizi simulati, senza installare pacchetti o fornire credenziali reali. GitHub Actions esegue solo i test. Il monitoraggio inizia dopo la pubblicazione su Cloudflare e l’abbinamento della chat.
+
+Dopo una modifica a `worker.mjs`, esegui `node scripts/sync-guide.mjs` per aggiornare la copia incorporata in `Avvio.html`, poi ripeti i test.

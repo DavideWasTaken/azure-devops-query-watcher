@@ -76,3 +76,24 @@ test('nessuna chiamata di rete, markup dinamico o salvataggio',()=>{
   assert.match(markup,/connect-src 'none'/)
   assert.doesNotMatch(markup,/fetch\(|localStorage|innerHTML|sessionStorage|XMLHttpRequest|<script src=/)
 })
+test('il pulsante Cloudflare invia solo il riferimento pubblico del progetto',()=>{
+  const links = [...markup.matchAll(/<a\b[^>]*href="([^"]*)"[^>]*>/g)]
+  const deploy = links.filter(([, url]) => new URL(url).hostname === 'deploy.workers.cloudflare.com')
+  assert.equal(deploy.length,1)
+  const [[tag, url]] = deploy
+  assert.equal(url,'https://deploy.workers.cloudflare.com/?url=https://github.com/DavideWasTaken/azure-devops-query-watcher')
+  assert.match(tag,/target="_blank"/)
+  assert.match(tag,/rel="noopener noreferrer"/)
+  assert.doesNotMatch(markup,/\.href\s*=|setAttribute\(['"]href/)
+})
+test('l’installazione manuale usa D1 e copia il cron dei comandi una volta al minuto',()=>{
+  const page = markup.split('<script')[0]
+  assert.equal(page.match(/id="cron"[^>]*value="([^"]*)"/)?.[1], '* * * * *')
+  assert.ok(page.includes('data-copy="cron"'))
+  assert.ok(page.includes('<code>DB</code>'))
+  assert.ok(page.includes('D1'))
+  assert.doesNotMatch(page,/Workers KV|<code>STATE<\/code>|0,30 \* \* \* \*/)
+  for (const setting of ['AZURE_PAT','TELEGRAM_TOKEN','PAIR_CODE','QUERIES','SHOW_TITLES','SHOW_LINKS','PAT_EXPIRES_ON','/status','/check']) {
+    assert.ok(page.includes('<code>' + setting + '</code>'), setting)
+  }
+})

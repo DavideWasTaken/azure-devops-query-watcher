@@ -3,8 +3,9 @@
   "main": "worker.mjs",
   "compatibility_date": "2026-06-01",
   "workers_dev": false,
+  "keep_vars": true,
   "preview_urls": false,
   "observability": { "enabled": false },
-  "triggers": { "crons": ["0,30 * * * *"] },
-  "kv_namespaces": [{ "binding": "STATE" }]
+  "triggers": { "crons": ["* * * * *"] },
+  "d1_databases": [{ "binding": "DB" }]
 }

@@ -1,11 +1,13 @@
 # Azure DevOps Query Watcher
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/DavideWasTaken/azure-devops-query-watcher)
+
 [![Tests](https://github.com/DavideWasTaken/azure-devops-query-watcher/actions/workflows/test.yml/badge.svg)](https://github.com/DavideWasTaken/azure-devops-query-watcher/actions/workflows/test.yml)
-[Guida in italiano](README.it.md) · [Download ZIP](https://github.com/DavideWasTaken/azure-devops-query-watcher/archive/refs/heads/main.zip)
+[Italiano](README.it.md) · [Download ZIP](https://github.com/DavideWasTaken/azure-devops-query-watcher/archive/refs/heads/main.zip)
 
-Get one private Telegram message when work items enter your saved Azure Boards queries. A scheduled Cloudflare Worker checks each query every 30 minutes. Your computer can stay off.
+Get one private Telegram digest when work items enter your saved Azure Boards queries. A Cloudflare Worker checks the queries every 30 minutes, even when your computer is off.
 
-Suppose your **Triage** query returned #101 and #102 at 09:00. At 09:30 it returns #102 and #103. You get an alert for **#103** even if the ticket was created last week. The watcher stays quiet when items leave, change position or stay in the results after an edit.
+**Example** — Triage contains #101 and #102 at 09:00. At 09:30 it contains #102 and #103. The bot reports #103, even if the ticket was created last week. If #103 also enters Urgent, it appears under both aliases.
 
 ```text
 🎫 Nuovi ingressi
@@ -17,62 +19,74 @@ Urgent (2)
 #103  #109
 ```
 
-The first successful read of each query is silent. If a ticket leaves and later returns, it counts as a new entry. Changes that happen entirely between checks are invisible. Each query has its own history, so a ticket can appear under two aliases.
+The first successful read of each query is silent. Edits, reordering and exits alone produce no digest. A ticket that leaves and returns counts again if the watcher observed its absence. Changes entirely between polls are invisible.
 
-## Set up from your browser
+## Quick start
 
-Download and extract the ZIP, then open **Avvio.html** locally. This offline guide is in Italian. It generates the query list and a random pairing code. You can also follow the steps below. The Worker has no runtime dependencies or public HTTP handler.
+If you already use the KV version, [upgrade in place](#upgrade-from-kv). For a new installation, use one deployment method and a dedicated bot.
 
-1. Create a dedicated bot with [@BotFather](https://t.me/BotFather) using `/newbot`. Keep its token private. Use a bot with no webhook or competing polling client.
-2. Create an [Azure DevOps PAT](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops) for one organization with **Work Items → Read**. Set an expiration date. Choose saved **Flat list of work items** queries available through the [query by ID API](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/wiql/query-by-id?view=azure-devops-rest-7.1).
-3. In the [Cloudflare dashboard](https://dash.cloudflare.com/), create a Worker, disable the workers.dev route and preview URLs, and keep Workers Traces off. Replace the sample code with [worker.mjs](worker.mjs) and deploy. Create a dedicated [KV namespace](https://developers.cloudflare.com/kv/get-started/) and bind it as `STATE`.
-4. Under **Settings → Variables and Secrets**, add the four values below as [Secrets](https://developers.cloudflare.com/workers/configuration/secrets/). Save the deployment. Never paste either token into the guide, chat, source code or a GitHub issue.
-5. In a private chat with your bot, send `/start <PAIR_CODE>` with your actual pairing code in place of the placeholder. The guide's **Copia comando** button copies the complete command. The bot stays silent.
-6. Add the [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) `0,30 * * * *` under **Settings → Triggers**. Check the first run in **Trigger Events → View events**. Once it succeeds and KV contains both `telegram-chat` and `snapshots`, remove the `PAIR_CODE` secret and save.
+1. Create a bot with [@BotFather](https://t.me/BotFather) using `/newbot`. Leave webhooks off and keep other clients from polling this bot.
+2. Create an [Azure DevOps PAT](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops) for one organization with **Work Items → Read**. Set an expiration date. Choose saved **Flat list of work items** queries accessible through the [query by ID API](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/wiql/query-by-id?view=azure-devops-rest-7.1).
+3. Extract the ZIP and open **Avvio.html** locally. This offline guide is in Italian. Enter a short alias and the saved URL for each query. Select **Copia QUERIES** and **Copia PAIR_CODE** as needed. Keep the page open through pairing. Reloading generates a different code.
+4. Click **Deploy to Cloudflare** above. The [deployment flow](https://developers.cloudflare.com/workers/platform/deploy-buttons/) creates a copy of the repository in your Git account and provisions a dedicated D1 database bound as `DB`. Enter the four secrets below and finish deployment. If a prompt is missing, add the value as a **Secret** under **Settings → Variables and Secrets**.
+5. Immediately before or after deployment, use **Copia comando** to send `/start <PAIR_CODE>` with your actual code in a **private chat with your bot**. Keep the code private. Send `/status` after the first scheduled run. Once the bot replies, remove the `PAIR_CODE` secret and save.
 
-| Secret | Value |
+| Cloudflare secret | Value |
 | --- | --- |
-| `AZURE_PAT` | Read-only Azure DevOps token. Rotate before expiry. |
-| `TELEGRAM_TOKEN` | Token issued by BotFather. |
-| `QUERIES` | JSON array from the guide. Enter each query alias and saved query URL, then select **Copia QUERIES**. |
-| `PAIR_CODE` | Temporary 32-character lowercase hexadecimal value generated by the guide. Keep the same page open until you have sent the command. |
+| `AZURE_PAT` | Read-only Azure DevOps token |
+| `TELEGRAM_TOKEN` | BotFather token |
+| `QUERIES` | JSON array from the guide, up to 40 queries in one organization and 5 KB total |
+| `PAIR_CODE` | Temporary random code of 32 lowercase hexadecimal characters |
 
-### Example query list
+[.dev.vars.example](.dev.vars.example) lists the secret names for setup. Enter token values only in [Cloudflare Secrets](https://developers.cloudflare.com/workers/configuration/secrets/). Keep them out of the guide, chat, source files, logs and GitHub issues.
 
-For a saved URL such as `https://dev.azure.com/contoso/Backend/_queries/query/11111111-2222-4333-8444-555555555555`, use the final GUID as the query ID. Use a short, non-sensitive alias for each query.
+**Manual setup** — Follow Avvio.html in the [Cloudflare dashboard](https://dash.cloudflare.com/). Deploy [worker.mjs](worker.mjs), bind a dedicated D1 database as `DB`, add the secrets and set one [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) to `* * * * *`. Pair as in step 5. The Worker creates the `watcher` table automatically. Keep workers.dev, preview URLs and Workers Traces disabled.
+
+## Commands and alerts
+
+The Worker polls Telegram once a minute without a public HTTP endpoint. A new [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) can take up to 15 minutes to activate. After pairing, only the linked private chat can issue commands. Expect a response within about a minute. Azure checks run on the hour, on the half-hour and on demand.
+
+| Command | Result |
+| --- | --- |
+| `/status` | Check health, the last successful run and uncertain delivery status. |
+| `/check` | Run an extra check and reply even if there are no new work items. |
+
+Apart from command replies and PAT alerts, the bot only sends new entries. The first Azure 401, 403 or redirect triggers an access warning. Check token expiry, permissions and organization policies. These responses alone cannot confirm expiry.
+
+Optional text variables in the Worker settings
+
+| Variable | Effect |
+| --- | --- |
+| `SHOW_TITLES` | Set to `true` to include work item titles when available. Off by default. |
+| `SHOW_LINKS` | Set to `true` to make IDs clickable in Telegram. Off by default. |
+| `PAT_EXPIRES_ON` | Enter `YYYY-MM-DD` for one reminder on that UTC date. Update or remove it when rotating the token. Access warnings also work without this date. |
+
+## Query configuration
+
+For a saved URL such as `https://dev.azure.com/contoso/Backend/_queries/query/11111111-2222-4333-8444-555555555555`, the final GUID identifies the query. A sample `QUERIES` value follows.
 
 ```json
 [
-  {
-    "alias": "Triage",
-    "organization": "contoso",
-    "project": "Backend",
-    "id": "11111111-2222-4333-8444-555555555555"
-  },
-  {
-    "alias": "Urgent",
-    "organization": "contoso",
-    "project": "Mobile",
-    "id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-  }
+  {"alias":"Triage","organization":"contoso","project":"Backend","id":"11111111-2222-4333-8444-555555555555"},
+  {"alias":"Urgent","organization":"contoso","project":"Mobile","id":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"}
 ]
 ```
 
-Update the entire `QUERIES` secret to add or remove queries. Renaming an alias preserves its history. Editing a saved query's filters can bring existing items into its results. Disable the Cron Trigger to pause polling.
+Replace the entire `QUERIES` secret to add or remove queries. Renaming an alias preserves its history. Editing filters can bring existing items into the results. Removing the trigger pauses both polling and commands.
 
 ## Privacy and reliability
 
-- Check your organization's rules before using Cloudflare and Telegram. The PAT can read other work items accessible to its owner. Cloudflare stores the chat ID and the current work item IDs per query in KV. Telegram receives aliases, counts and IDs. Ticket titles and descriptions stay out of messages.
-- Keep outbound URL tracing disabled. The [Telegram Bot API](https://core.telegram.org/bots/api#making-requests) includes the bot token in the URL path. Send the pairing command within 24 hours of the first check, while Telegram retains the update.
-- A failed Azure read preserves that query's previous results. If Telegram does not confirm delivery, the next poll retries entries that are still present. A lost acknowledgment or a failed KV write can cause a repeat notification.
-- The guide allows up to 40 queries in one organization within a 5 KB JSON value. The [Workers Free limits](https://developers.cloudflare.com/workers/platform/limits/) suit small result sets. Large queries can exceed the CPU allowance. Long messages show the count for each query and truncate the ID list with an ellipsis.
+- Check your organization's policies before sending work data to Cloudflare and Telegram. The PAT can read other items available to its owner. By default, the digest contains aliases, counts and IDs. Enabling titles or links shares ticket text or internal Azure URLs, including your organization name, with Telegram.
+- Keep outbound URL tracing disabled. The [Telegram Bot API](https://core.telegram.org/bots/api#making-requests) includes the bot token in the URL path. If the bot is silent, check **Trigger Events → View events** and the pairing code.
+- A failed Azure read preserves that query's previous results. If Telegram explicitly rejects a digest, the next Azure check retries those entries even if they have since left the query. Each ID appears once per query in the digest. If delivery is uncertain or the final database write fails, check `/status`. The watcher avoids automatic resends in that case, so a message can be missed. Exactly-once delivery is not guaranteed.
+- D1 stores the chat ID, query snapshots, pending IDs and status in one row. Keep result sets small enough for the [2 MB D1 row limit](https://developers.cloudflare.com/d1/platform/limits/) and the [Workers Free CPU allowance](https://developers.cloudflare.com/workers/platform/limits/). Long digests show counts and truncate the ID list.
 
-## Test locally
+## Upgrade from KV
 
-Run the following command with Node.js 22 or later. No package installation, Azure credentials or bot token are needed.
+Pause the old trigger. In the **same Worker**, keep the original KV namespace bound as `STATE`, attach an empty D1 database as `DB` and deploy the updated code. Add a single `* * * * *` trigger. On first initialization the Worker imports `telegram-chat` and `snapshots` from KV. Confirm the migration with `/status` in your existing chat before removing the `STATE` binding.
 
-```sh
-node --test
-```
+## Local tests
 
-The tests simulate Azure, Telegram and KV. They also check that the Worker embedded in the offline guide matches the tested source. GitHub Actions only runs the tests. Deploy the Worker separately to start monitoring.
+Run `node --test` with Node.js 22.13 or later. Tests use built-in SQLite and simulated services. No installation or real credentials are required. GitHub Actions runs tests only. Monitoring starts after Cloudflare deployment and pairing.
+
+After editing `worker.mjs`, run `node scripts/sync-guide.mjs` to refresh the copy embedded in `Avvio.html`, then rerun the tests.
