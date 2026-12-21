@@ -23,11 +23,11 @@ La prima lettura valida di ogni query è silenziosa. Modifiche, riordini e uscit
 
 ## Avvio rapido
 
-Se usi già la versione con KV, segui la [procedura di aggiornamento](#aggiornamento-da-kv). Per una nuova installazione scegli un solo metodo e usa un bot dedicato.
+**Usi già D1?** Pubblica solo il nuovo [worker.mjs](worker.mjs) sul Worker esistente. Mantieni lo stesso database, i Secret e il trigger. Se usi KV, segui la [procedura di aggiornamento](#aggiornamento-da-kv).
 
 1. Crea un bot con [@BotFather](https://t.me/BotFather) tramite `/newbot`. Lascia disattivati i webhook e usa il bot solo per questo Worker.
 2. Crea un [PAT di Azure DevOps](https://learn.microsoft.com/it-it/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops) per una sola organizzazione con **Work Items → Read**. Imposta una scadenza. Scegli query salvate di tipo **elenco semplice** accessibili tramite [API per ID](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/wiql/query-by-id?view=azure-devops-rest-7.1).
-3. Estrai lo ZIP e apri **Avvio.html** nel browser. Questa guida offline genera l’elenco delle query e il codice di abbinamento. Inserisci un alias breve e l’URL di ogni query salvata. Usa **Copia QUERIES** e **Copia PAIR_CODE** quando richiesto. Tieni aperta la pagina fino all’invio del comando di abbinamento. Se la ricarichi il codice cambia.
+3. Estrai lo ZIP e apri **Avvio.html** nel browser. Nella guida offline inserisci solo il nome dell’organizzazione Azure DevOps per aggiungere le query in seguito da Telegram. Per impostare query fisse inserisci gli alias e gli URL delle query salvate. Usa **Copia QUERIES** e **Copia PAIR_CODE**. Tieni aperta la pagina fino all’abbinamento. Se la ricarichi il codice cambia.
 4. Premi **Deploy to Cloudflare** in alto. La [procedura guidata](https://developers.cloudflare.com/workers/platform/deploy-buttons/) copia il repository nel tuo account Git e configura un database D1 dedicato con il nome di collegamento `DB`. Inserisci i quattro Secret indicati sotto e completa la pubblicazione. Se manca un campo, aggiungilo come **Secret** in **Settings → Variables and Secrets**.
 5. Subito prima o dopo la pubblicazione usa **Copia comando** per inviare `/start <PAIR_CODE>` con il tuo codice nella **chat privata con il bot**. Tieni riservato il codice. Dopo la prima esecuzione invia `/status`. Quando il bot risponde, rimuovi il Secret `PAIR_CODE` e salva.
 
@@ -35,7 +35,7 @@ Se usi già la versione con KV, segui la [procedura di aggiornamento](#aggiornam
 | --- | --- |
 | `AZURE_PAT` | Token in sola lettura di Azure DevOps |
 | `TELEGRAM_TOKEN` | Token fornito da BotFather |
-| `QUERIES` | Elenco JSON dalla guida, fino a 40 query nella stessa organizzazione entro 5 KB complessivi |
+| `QUERIES` | Solo l’organizzazione, ad esempio `{"organization":"contoso"}`, oppure l’elenco JSON delle query fisse. Il limite del Secret è 5 KB. |
 | `PAIR_CODE` | Codice casuale temporaneo di 32 caratteri esadecimali minuscoli |
 
 [.dev.vars.example](.dev.vars.example) elenca i nomi dei Secret per la configurazione. Inserisci i token solo nei [Secret di Cloudflare](https://developers.cloudflare.com/workers/configuration/secrets/). Tienili fuori da guida, chat, sorgenti, log e segnalazioni GitHub.
@@ -50,6 +50,9 @@ Il Worker verifica i comandi su Telegram ogni minuto senza esporre un indirizzo 
 | --- | --- |
 | `/status` | Mostra lo stato, l’ultimo controllo riuscito e le eventuali consegne dall’esito incerto. |
 | `/check` | Avvia un controllo aggiuntivo e risponde anche quando non ci sono novità. |
+| `/add` | Mostra le istruzioni. Aggiungi alias e URL della query salvata per iniziare a monitorarla. |
+| `/list` | Elenca tutti gli alias indicando per ciascuno l’origine, Cloudflare o Telegram. |
+| `/remove Bug urgenti` | Interrompe il monitoraggio di una query aggiunta dalla chat. La query su Azure resta intatta. |
 
 Oltre alle risposte ai comandi e agli avvisi sul PAT, il bot segnala solo i nuovi ingressi. Al primo errore 401, 403 o reindirizzamento da Azure ricevi un avviso di accesso. Controlla scadenza, permessi e regole aziendali. Questi segnali da soli non dimostrano che il PAT sia scaduto.
 
@@ -63,7 +66,19 @@ Variabili di testo facoltative nelle impostazioni del Worker
 
 ## Elenco delle query
 
-Nell’URL salvato `https://dev.azure.com/contoso/Backend/_queries/query/11111111-2222-4333-8444-555555555555` il GUID finale identifica la query. Ecco un esempio di `QUERIES`.
+**Da Telegram** — Nella chat privata abbinata invia su una sola riga un alias di 1–32 caratteri (lettere, cifre, spazi, trattini o underscore) seguito dall’URL standard su `dev.azure.com`. Telegram vede l’URL, quindi rimuovi eventuali parametri prima dell’invio.
+
+```text
+/add Bug urgenti https://dev.azure.com/contoso/Backend/_queries/query/11111111-2222-4333-8444-555555555555
+```
+
+Il bot verifica su Azure l’accesso e il formato a elenco semplice, poi salva la query e conferma l’aggiunta. I ticket già presenti non generano avvisi. D1 conserva organizzazione, progetto, GUID e alias anche dopo un riavvio.
+
+Il bot elabora fino a quattro comandi `/add` o `/remove` al minuto. Quelli in più restano in attesa.
+
+**Query fisse** — Gestiscile solo dal Secret `QUERIES` su Cloudflare. Puoi combinare le due modalità per un totale di 40 query della stessa organizzazione. Se aggiungi una query fissa con lo stesso alias o ID di una query già registrata in chat, quella della chat resta sospesa e può riprendere quando rimuovi il conflitto.
+
+Ecco un esempio di Secret con due query fisse.
 
 ```json
 [
@@ -72,7 +87,7 @@ Nell’URL salvato `https://dev.azure.com/contoso/Backend/_queries/query/1111111
 ]
 ```
 
-Per aggiungere o rimuovere query sostituisci tutto il Secret `QUERIES`. Cambiare un alias conserva lo storico. Modificare i filtri può far entrare ticket esistenti nei risultati. Rimuovere il trigger sospende sia i controlli sia i comandi.
+Cambiare l’alias di una query fissa conserva lo storico. Modificare i filtri può far entrare ticket esistenti nei risultati. Rimuovere il trigger sospende sia i controlli sia i comandi.
 
 ## Privacy e affidabilità
 

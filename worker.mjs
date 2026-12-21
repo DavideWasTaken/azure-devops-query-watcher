@@ -2,6 +2,8 @@
 // D1: DB. Secrets: QUERIES, AZURE_PAT, TELEGRAM_TOKEN, PAIR_CODE (prima attivazione).
 
 const guid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const validAlias = s => typeof s === 'string' && /^[\p{L}\p{N} _-]{1,32}$/u.test(s) && s.trim().length > 0;
+const folded = s => s.trim().toLowerCase();
 const validId = n => Number.isSafeInteger(n) && n > 0;
 const segment = s => typeof s === 'string' && s.length > 0 && s.length <= 256 &&
   s.trim() === s && s !== '.' && s !== '..' && !/[\\/\x00-\x1f\x7f]/.test(s);
@@ -17,16 +19,19 @@ function configuration(env) {
   }
   let queries;
   try { queries = JSON.parse(env.QUERIES); } catch { /* Errore generico senza dati privati. */ }
+  if (typeof queries?.organization === 'string' && Object.keys(queries).length === 1 &&
+      /^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?$/i.test(queries.organization)) {
+    return {organization: queries.organization, fixed: []};
+  }
   if (!Array.isArray(queries) || !queries.length || queries.length > 40) {
-    throw new Error('QUERIES deve contenere da 1 a 40 query in formato JSON.');
+    throw new Error('QUERIES deve contenere l’organizzazione o da 1 a 40 query in formato JSON.');
   }
   const ids = new Set(), aliases = new Set();
   for (const [i, q] of queries.entries()) {
     if (!segment(q?.organization) || !segment(q.project) ||
         q.organization.toLowerCase() !== queries[0].organization.toLowerCase() ||
-        typeof q.alias !== 'string' || !/^[\p{L}\p{N} _-]{1,32}$/u.test(q.alias) ||
-        !q.alias.trim() || typeof q.id !== 'string' || !guid.test(q.id) ||
-        ids.has(q.id.toLowerCase()) || aliases.has(q.alias.trim().toLowerCase())) {
+        !validAlias(q.alias) || typeof q.id !== 'string' || !guid.test(q.id) ||
+        ids.has(q.id.toLowerCase()) || aliases.has(folded(q.alias))) {
       throw new Error('QUERIES contiene una voce non valida o duplicata in posizione ' + (i + 1));
     }
     q.id = q.id.toLowerCase();
@@ -34,7 +39,7 @@ function configuration(env) {
     ids.add(q.id);
     aliases.add(q.alias.toLowerCase());
   }
-  return queries;
+  return {organization: queries[0].organization, fixed: queries};
 }
 
 // Non propagare mai errori di rete grezzi. L'URL di Telegram contiene il token.
@@ -96,17 +101,117 @@ async function commands(env, state, time) {
   }
   // Verifica l'intero batch prima di accettare comandi inviati subito dopo /start.
   let pairedAt = -1;
-  const requests = new Set();
+  const requests = [];
   if (!state.chat) {
     const matches = messages.filter(m => m.text === '/start ' + env.PAIR_CODE);
     if (new Set(matches.map(m => m.chat)).size !== 1) return requests;
     state.chat = matches[0].chat;
     pairedAt = Math.min(...matches.map(m => m.id));
   }
+  let edits = 0;
   for (const m of messages) {
-    if (m.chat === state.chat && m.id > pairedAt && ['/check','/status'].includes(m.text)) requests.add(m.text);
+    if (m.chat !== state.chat || m.id <= pairedAt || typeof m.text !== 'string') continue;
+    const text = m.text.trim();
+    if (/^\/(?:add|remove)(?:\s|$)/.test(text)) {
+      // Lascia a Telegram le modifiche in eccesso per il prossimo minuto.
+      // Anche con 40 query fisse restiamo entro il budget di richieste esterne.
+      if (++edits > 4) {
+        state.offset = m.id;
+        break;
+      }
+      requests.push(text);
+    } else if (['/check','/status','/list'].includes(text)) {
+      requests.push(text);
+    }
   }
   return requests;
+}
+
+// Il link ricevuto in chat serve solo a estrarre i dati. Il PAT è inviato
+// esclusivamente all'API costruita da readIds per l'organizzazione configurata.
+function parseAddition(text, organization) {
+  const parts = /^\/add\s+(.+?)\s+(\S+)$/i.exec(text);
+  if (!parts || !validAlias(parts[1])) return;
+  const path = /^https:\/\/dev\.azure\.com\/([^/?#\\]+)\/([^/?#\\]+)\/_queries\/query\/([a-f0-9-]+)\/?(?:[?#].*)?$/i.exec(parts[2]);
+  if (!path || !guid.test(path[3])) return;
+  try {
+    const org = decodeURIComponent(path[1]), project = decodeURIComponent(path[2]);
+    if (org.toLowerCase() !== organization.toLowerCase() || !segment(project)) return;
+    return {organization, project, id: path[3].toLowerCase(), alias: parts[1].trim()};
+  } catch { return; }
+}
+
+const conflicts = (item, q) => item.id === q.id || folded(item.alias) === folded(q.alias);
+
+function activeQueries({organization, fixed}, state) {
+  const queries = [...fixed];
+  for (const q of state.added ?? []) {
+    if (queries.length >= 40) break;
+    if (folded(q.organization) === folded(organization) &&
+        !queries.some(item => conflicts(item, q))) queries.push(q);
+  }
+  return queries;
+}
+
+async function manageQueries(env, config, state, requests) {
+  const replies = [], seeded = new Set();
+  let queries = activeQueries(config, state);
+  for (const text of requests) {
+    if (text.startsWith('/remove')) {
+      const alias = folded(text.slice('/remove'.length));
+      const q = queries.find(item => folded(item.alias) === alias);
+      if (!q) {
+        replies.push('Usa /remove seguito dall’alias esatto indicato da /list.');
+      } else if (config.fixed.includes(q)) {
+        replies.push('Query fissa. Modifica QUERIES su Cloudflare per rimuoverla.');
+      } else {
+        state.added = state.added.filter(item => item.id !== q.id);
+        delete state.snapshots[q.id];
+        delete state.pending[q.id];
+        queries = activeQueries(config, state);
+        replies.push('Monitoraggio interrotto per «' + q.alias + '».');
+      }
+    } else if (text.startsWith('/add')) {
+      const q = parseAddition(text, config.organization);
+      if (!q) {
+        replies.push('Usa /add Nome query URL con il link dev.azure.com della tua organizzazione. Niente token in chat.');
+      } else if (config.fixed.some(item => conflicts(item, q)) ||
+        state.added?.some(item => folded(item.organization) === folded(q.organization) && conflicts(item, q))) {
+        replies.push('Query o alias già presente. Controlla /list e le eventuali sovrapposizioni con le query fisse.');
+      } else if (queries.length >= 40) {
+        replies.push('Raggiunto il limite di 40 query. Controlla /list.');
+      } else {
+        let ids;
+        try { ids = await readIds(env, q); } catch (error) {
+          replies.push(error.auth ? 'Query non aggiunta. Controlla il PAT e i permessi di lettura.'
+            : 'Query non aggiunta. Verifica il link, l’accesso e il formato a elenco semplice, poi riprova.');
+          continue;
+        }
+        state.added ??= [];
+        state.added.push(q);
+        queries.push(q);
+        state.snapshots[q.id] = ids;
+        delete state.pending[q.id];
+        seeded.add(q.id);
+        replies.push('✅ Aggiunta «' + q.alias + '». Ticket già presenti · ' + ids.length + '.');
+      }
+    }
+  }
+  if (requests.includes('/list')) {
+    if (!queries.length) replies.push('Nessuna query. Usa /add Nome query URL.');
+    for (const [label, items] of [['Cloudflare', config.fixed], ['Telegram', queries.slice(config.fixed.length)]]) {
+      if (items.length) replies.push(label + ' (' + items.length + ')\n' + items.map(q => '• ' + q.alias).join('\n'));
+    }
+  }
+  // Elimina anche gli invii pendenti appena la query smette di essere monitorata.
+  const active = new Set(queries.map(q => q.id));
+  for (const id of Object.keys(state.snapshots)) {
+    if (!active.has(id)) {
+      delete state.snapshots[id];
+      delete state.pending[id];
+    }
+  }
+  return {queries, seeded, reply: replies.join('\n')};
 }
 
 async function readIds(env, q) {
@@ -230,17 +335,11 @@ async function withState(env, run) {
   }
 }
 
-async function scan(env, queries, state, time) {
+async function scan(env, queries, state, time, seeded) {
   const failures = [];
   let denied = false;
-  const active = new Set(queries.map(q => q.id));
-  for (const id of Object.keys(state.snapshots)) {
-    if (!active.has(id)) {
-      delete state.snapshots[id];
-      delete state.pending[id];
-    }
-  }
   for (const [i, q] of queries.entries()) {
+    if (seeded.has(q.id)) continue; // /add ha già eseguito la prima lettura in questo ciclo.
     let ids;
     try { ids = await readIds(env, q); } catch (error) {
       failures.push('Query ' + (i + 1) + ' — ' + error.message);
@@ -255,15 +354,15 @@ async function scan(env, queries, state, time) {
     const added = ids.filter(id => !known.has(id));
     if (added.length) state.pending[q.id] = [...new Set([...(state.pending[q.id] ?? []), ...added])];
   }
-  state.lastAttempt = time;
+  if (queries.length) state.lastAttempt = time;
   state.errors = failures.length;
   if (denied && !state.denied) state.warnAccess = true;
   if (denied) state.denied = true;
-  if (!denied && failures.length < queries.length) {
+  if (!queries.length || (!denied && failures.length < queries.length)) {
     state.denied = false;
     state.warnAccess = false;
   }
-  if (!failures.length) state.lastSuccess = time;
+  if (queries.length && !failures.length) state.lastSuccess = time;
   const expiry = env.PAT_EXPIRES_ON;
   if (expiry && new Date(time).toISOString().slice(0, 10) >= expiry && state.reminded !== expiry) {
     state.warnDate = expiry;
@@ -295,13 +394,13 @@ function clearDelivery(state) {
   delete state.sending;
 }
 
-async function tick(env, queries, time, state, save) {
+async function tick(env, config, time, state, save) {
   // Se il processo si è interrotto dopo la prenotazione, Telegram potrebbe aver già consegnato.
   if (state.sending) {
     state.uncertainAt = state.sending;
     clearDelivery(state);
   }
-  let requests = new Set(), pollError;
+  let requests = [], pollError;
   try { requests = await commands(env, state, time); } catch (error) { pollError = error; }
   if (!state.chat) {
     await save();
@@ -309,38 +408,44 @@ async function tick(env, queries, time, state, save) {
     return;
   }
 
+  const {queries, seeded, reply} = await manageQueries(env, config, state, requests);
   // Una lettura per fascia di mezz'ora, anche se il primo tick della fascia salta.
   const slot = Math.floor(time / 1800000);
-  const forced = requests.has('/check');
+  const forced = requests.includes('/check');
   const due = forced || state.slot === undefined || slot > state.slot;
   const notices = [], groups = [];
   let failures = [];
   if (due) {
-    failures = await scan(env, queries, state, time);
+    failures = await scan(env, queries, state, time, seeded);
     state.slot = Math.max(slot, state.slot ?? slot);
     for (const q of queries) {
       if (state.pending[q.id]?.length) groups.push({...q, ids: state.pending[q.id]});
     }
     if (state.warnAccess) notices.push('⚠️ Accesso ad Azure DevOps negato. Verifica scadenza del PAT e permessi.');
     if (state.warnDate) notices.push('⏰ Scadenza PAT impostata al ' + state.warnDate + ' UTC. Rinnova il token e aggiorna la data.');
-    if (forced) {
+    if (forced && queries.length) {
       const message = 'Controllo completato · ' + (queries.length - failures.length) + '/' + queries.length + ' query riuscite.';
       notices.push(message + (!groups.length && !failures.length ? ' Nessun nuovo ingresso.' : ''));
     }
   }
-  if (requests.has('/status')) notices.push(statusText(state, queries.length));
+  if (forced && !queries.length) notices.push('Nessuna query configurata. Usa /add Nome query URL.');
+  if (requests.includes('/status')) notices.push(statusText(state, queries.length));
 
-  if (groups.length || notices.length) {
+  if (groups.length || notices.length || reply) {
     const payload = await digest(env, groups, notices.join('\n'));
+    const combined = [payload.text,reply].filter(Boolean).join('\n\n');
+    const separate = combined.length > 4096;
+    if (!separate) payload.text = combined;
+    const send = message => telegram(env, 'sendMessage', {
+      chat_id: state.chat, ...message, protect_content: true,
+      link_preview_options: {is_disabled:true}
+    });
     const alert = Boolean(groups.length || (due && (state.warnAccess || state.warnDate)));
     // Salva ID, cursore e tentativo prima del POST. Solo un rifiuto esplicito è ripetibile.
     if (alert) state.sending = time;
     await save();
     try {
-      await telegram(env, 'sendMessage', {
-        chat_id: state.chat, ...payload, protect_content: true,
-        link_preview_options: {is_disabled:true}
-      });
+      await send(payload);
     } catch (error) {
       if (alert && error.rejected) {
         delete state.sending;
@@ -352,6 +457,11 @@ async function tick(env, queries, time, state, save) {
       clearDelivery(state);
       await save();
     }
+    if (separate) {
+      // L'elenco amministrativo non deve sottrarre spazio agli avvisi sui ticket.
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      await send({text: reply});
+    }
   } else {
     await save();
   }
@@ -361,7 +471,7 @@ async function tick(env, queries, time, state, save) {
 
 export default {
   async scheduled(event, env) {
-    const queries = configuration(env);
-    await withState(env, (state, save) => tick(env, queries, event.scheduledTime, state, save));
+    const config = configuration(env);
+    await withState(env, (state, save) => tick(env, config, event.scheduledTime, state, save));
   }
 };

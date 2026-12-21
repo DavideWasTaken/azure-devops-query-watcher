@@ -530,3 +530,263 @@ test('40 query con titoli e link entro i limiti Telegram e del batch Azure', asy
   assert.ok(JSON.parse(s.batches[0].init.body).ids.length<=200);
   assert.match(m.text,/Coda 40/);
 });
+
+const link = (n, project='Progetto%20QA') =>
+  'https://dev.azure.com/esempio/' + project + '/_queries/query/' + query(n).id;
+const cmd = (text, update, user=123) => privateMessage(user,text,update);
+
+test('Telegram: partenza con sola organizzazione e primo /add subito dopo /start', async t => {
+  const s = setup(t,1);
+  s.env.QUERIES = JSON.stringify({organization:'Esempio'});
+  s.updates.push(cmd('/add Bug urgenti ' + link(1) + '/?ignored=privato', 2));
+  await s.run([41,42]);
+  assert.deepEqual(s.reads,[0]);
+  assert.equal(s.messages.length,1);
+  assert.match(s.messages[0].text,/Bug urgenti/);
+  assert.doesNotMatch(s.messages[0].text,/#41|#42|privato|https:/);
+  assert.doesNotMatch(JSON.stringify(s.state()),/privato|PAT_di_esempio|token_di_esempio/);
+  delete s.env.PAIR_CODE;
+  await s.run([41,42,43]);
+  assert.match(s.messages[1].text,/Bug urgenti[\s\S]*#43/);
+  assert.doesNotMatch(s.messages[1].text,/#41|#42/);
+  assert.equal(s.env.QUERIES,JSON.stringify({organization:'Esempio'}));
+});
+
+test('Telegram: senza query /list, /add e /check guidano il proprietario senza chiamare Azure', async t => {
+  const s=setup(t,1);
+  s.env.QUERIES='{"organization":"esempio"}';
+  await s.run([]);
+  for (const [i,text] of ['/list','/add','/check'].entries()) {
+    s.updates=[cmd(text,i+2)];
+    await s.tick(at('09:01')+i*60000);
+    assert.match(s.messages[i].text,/\/add/);
+  }
+  assert.equal(s.reads.length,0);
+  for (const organization of ['','.', 'abc/evil','https://dev.azure.com','bad name','-bad','a'.repeat(51)]) {
+    s.env.QUERIES=JSON.stringify({organization});
+    await assert.rejects(s.tick(at('09:09')), /QUERIES/);
+  }
+});
+
+test('Telegram: /add valida su Azure, /list distingue le origini e /remove lascia intatte le fisse', async t => {
+  const s=setup(t,2);
+  s.env.QUERIES=JSON.stringify([query(1)]);
+  await s.run([1],[2]);
+  s.updates=[cmd('/add Coda Mobile '+link(2,'App%20mobile'),2),cmd('/list',3)];
+  await s.tick(at('09:01'));
+  assert.deepEqual(s.reads,[0,1]);
+  assert.match(s.calls.find(c=>c.url.pathname.endsWith(query(2).id)).url.pathname,/App%20mobile/);
+  const added=s.messages.at(-1).text;
+  for (const name of ['Coda Mobile','Coda 1','Cloudflare','Telegram']) assert.ok(added.includes(name));
+  assert.doesNotMatch(added,/App%20mobile|App mobile|dev.azure|#2/);
+  s.updates=[cmd('/remove Coda 1',4)];
+  await s.tick(at('09:02'));
+  assert.match(s.messages.at(-1).text,/Cloudflare/);
+  s.updates=[cmd('/remove coda Mobile',5)];
+  await s.tick(at('09:03'));
+  assert.match(s.messages.at(-1).text,/Coda Mobile/);
+  assert.doesNotMatch(JSON.stringify(s.state()),new RegExp(query(2).id));
+  s.updates=[cmd('/list',6)];
+  await s.run([1,3],[2,4]);
+  assert.deepEqual(s.reads,[0,1,0]);
+  assert.match(s.messages.at(-1).text,/#3/);
+  assert.doesNotMatch(s.messages.at(-1).text,/Mobile|#4/);
+});
+
+test('Telegram: i comandi da estranei, gruppi e prima del pairing non leggono né modificano query', async t => {
+  const s=setup(t,2);
+  s.env.QUERIES=JSON.stringify([query(1)]);
+  const text='/add Altra '+link(2);
+  s.updates=[cmd(text,1),cmd('/start '+code,2)];
+  await s.run([1],[2]);
+  const group=cmd(text,5);
+  group.message.chat.type='group';
+  s.updates=[cmd(text,3,789),cmd('/list',4,789), group,cmd('/remove Altra',6,789)];
+  await s.tick(at('09:04'));
+  assert.deepEqual(s.reads,[0]);
+  assert.equal(s.messages.length,0);
+  assert.doesNotMatch(JSON.stringify(s.state()),/Altra/);
+});
+
+test('Telegram: URL manipolati, alias non valido e altre organizzazioni non ricevono il PAT', async t => {
+  const s=setup(t,2);
+  s.env.QUERIES=JSON.stringify([query(1)]);
+  await s.run([],[]);
+  const urls = [link(2).replace('https','http'),link(2).replace('esempio','altra'),
+    link(2).replace('.com','.com.evil.test'),link(2).replace('dev.azure.com','demo@dev.azure.com'),
+    link(2,'..'),link(2,'%2e%2e'),link(2,'a%2fb'),link(2,'test%5cevil'),link(2,'a%00b'),
+    link(2,'a%'), link(2)+'/edit', link(2).slice(0,-2), 'https://evil.test/?url='+link(2)];
+  const invalid = urls.map(url=>'/add Inbox '+url).concat(['/add <i>X</i> '+link(2),'/add '+ 'x'.repeat(33)+' '+link(2)]);
+  for(const [i,text] of invalid.entries()){
+    s.updates=[cmd(text,i+2)];
+    await s.tick(at('09:01')+i*60000);
+    assert.equal(s.messages.length,i+1);
+    assert.doesNotMatch(s.messages.at(-1).text,/evil\.test|PAT_di_esempio|demo@/);
+  }
+  assert.equal(s.calls.filter(c=>c.url.hostname!=='api.telegram.org').length,1);
+  assert.doesNotMatch(JSON.stringify(s.state()),/Inbox/);
+});
+
+test('Telegram: duplicati per alias o GUID respinti prima di accedere ad Azure', async t => {
+  const s=setup(t,3);
+  s.env.QUERIES=JSON.stringify([query(1)]);
+  await s.run([],[],[]);
+  s.updates=[cmd('/add Altro '+link(1),2),cmd('/add CODA 1 '+link(2),3),
+    cmd('/add Seconda '+link(2),4), cmd('/add seconda '+link(3),5)];
+  await s.tick(at('09:01'));
+  assert.deepEqual(s.reads,[0,1]);
+  assert.match(s.messages.at(-1).text,/già/i);
+  s.updates=[cmd('/add Seconda '+link(2),4)];
+  await s.tick(at('09:02'));
+  assert.equal(s.messages.length,1);
+  assert.deepEqual(s.reads,[0,1]);
+});
+
+test('Telegram: query inaccessibile, non flat o non trovata non viene salvata', async t => {
+  const s=setup(t,2);
+  s.env.QUERIES=JSON.stringify([query(1)]);
+  await s.run([1],[]);
+  const bad=[new Response('org segreta',{status:403}),{queryType:'tree'},new Response('',{status:404})];
+  for (const [i,row] of bad.entries()){
+    s.rows[1]=row;
+    s.updates=[cmd('/add Seconda '+link(2),2+i)];
+    await s.tick(at('09:01')+60000*i);
+    assert.match(s.messages.at(-1).text,/non aggiunta/i);
+    assert.doesNotMatch(s.messages.at(-1).text,/org segreta|PAT_di_esempio/);
+    assert.doesNotMatch(JSON.stringify(s.state()),new RegExp(query(2).id));
+  }
+  s.rows[1]=[];
+  s.updates=[cmd('/add Seconda '+link(2),6)];
+  await s.tick(at('09:05'));
+  assert.deepEqual(s.state().snapshots[query(2).id],[]);
+  await s.run([1],[4]);
+  assert.match(s.messages.at(-1).text,/#4/);
+});
+
+test('Telegram: nessun doppio accesso ad Azure quando /add coincide con controllo e /check', async t => {
+  const s=setup(t,2);
+  s.env.QUERIES=JSON.stringify([query(1)]);
+  await s.run([],[]);
+  s.updates=[cmd('/add Seconda '+link(2),2),cmd('/check',3)];
+  await s.run([90],[92]);
+  assert.deepEqual(s.reads.slice(1).sort(),[0,1]);
+  assert.equal(s.messages.length,1);
+  assert.match(s.messages[0].text,/#90/);
+  assert.match(s.messages[0].text,/Seconda/);
+  assert.doesNotMatch(s.messages[0].text,/#92/);
+});
+
+test('Telegram: limite combinato di 40 e nessun superamento del limite del messaggio', async t => {
+  const s=setup(t,40);
+  await s.run(...s.queries.map(()=>[]));
+  s.updates=[cmd('/add Extra '+link(41),2),cmd('/list',3)];
+  await s.run(...s.queries.map((_,i)=>[i+10]));
+  assert.equal(s.reads.length,80);
+  const all=s.messages.map(m=>m.text).join('\n');
+  assert.match(all,/limite.*40/i);
+  assert.match(all,/#49/);
+  assert.match(all,/Coda 40/);
+  assert.ok(s.messages.every(m=>m.text.length<=4096));
+});
+
+test('Telegram: la conferma arriva dopo il salvataggio, ripetere lo stesso comando non duplica',async t=>{
+  const s=setup(t,2);
+  s.env.QUERIES=JSON.stringify([query(1)]);
+  await s.run([1],[2]);
+  s.updates=[cmd('/add Mobile '+link(2),2)];
+  s.failSave=true;
+  await assert.rejects(s.tick(at('09:01')),/D1/);
+  assert.equal(s.messages.length,0);
+  s.failSave=false;
+  s.updates=[cmd('/add Mobile '+link(2),2)];
+  await s.tick(at('09:02'));
+  assert.equal(s.messages.length,1);
+  s.updates=[cmd('/add Mobile '+link(2),2)];
+  await s.tick(at('09:03'));
+  assert.equal(s.messages.length,1);
+});
+
+test('Telegram: conserva gli update oltre il limite di modifiche del singolo ciclo', async t=>{
+  const s=setup(t,6);
+  s.env.QUERIES=JSON.stringify([query(1)]);
+  await s.run([1],[],[],[],[],[]);
+  s.updates=[2,3,4,5,6].map(n=>cmd('/add Altra '+n+' '+link(n),n));
+  await s.tick(at('09:03'));
+  assert.equal(s.state().offset,6);
+  assert.equal(s.reads.length,5);
+  s.updates=[cmd('/add Altra 6 '+link(6),6)];
+  await s.tick(at('09:04'));
+  assert.equal(s.reads.length,6);
+  assert.equal(s.state().offset,7);
+});
+
+test('Telegram: se una query diventa fissa ha precedenza e non perde lo storico', async t => {
+  const s=setup(t,2);
+  s.env.QUERIES=JSON.stringify([query(1)]);
+  await s.run([], [7]);
+  s.updates=[cmd('/add Mobile '+link(2),2)];
+  await s.tick(at('09:01'));
+  s.env.QUERIES=JSON.stringify(s.queries);
+  s.updates=[cmd('/list',3)];
+  await s.run([], [7,8]);
+  assert.deepEqual(s.reads,[0,1,0,1]);
+  assert.match(s.messages.at(-1).text,/Coda 2/);
+  assert.match(s.messages.at(-1).text,/#8/);
+  assert.doesNotMatch(s.messages.at(-1).text,/#7|Mobile/);
+});
+
+test('Telegram: una query oscurata da una fissa non si può duplicare e rimuovere solo in parte', async t=>{
+  const s=setup(t,2);
+  s.env.QUERIES='{"organization":"esempio"}';
+  s.updates.push(cmd('/add Inbox '+link(1),2));
+  await s.run([1],[10]);
+  s.env.QUERIES=JSON.stringify([{...query(2),alias:'Inbox'}]);
+  s.updates=[cmd('/add Altra '+link(1),3)];
+  await s.run([1],[10]);
+  assert.match(s.messages.at(-1).text,/già/i);
+  assert.deepEqual(s.reads,[0,1]);
+  s.env.QUERIES='{"organization":"esempio"}';
+  s.updates=[cmd('/remove Inbox',4)];
+  await s.run([1,2],[10]);
+  await s.run([1,2,3],[]);
+  assert.deepEqual(s.reads,[0,1]);
+  assert.doesNotMatch(JSON.stringify(s.state()),new RegExp(query(1).id));
+});
+
+test('Telegram: il passaggio a zero query elimina lo storico e gli invii pendenti',async t=>{
+  const s=setup(t,1);
+  await s.run([11]);
+  s.response={ok:false};
+  await assert.rejects(s.run([11,12]),/Telegram/);
+  s.response={ok:true};
+  s.env.QUERIES='{"organization":"esempio"}';
+  await s.tick(at('09:31'));
+  assert.deepEqual(s.state().pending,{});
+  assert.deepEqual(s.state().snapshots,{});
+  s.env.QUERIES=JSON.stringify(s.queries);
+  await s.run([11,12,13]);
+  assert.equal(s.messages.length,1);
+});
+
+test('Telegram: il promemoria PAT resta attivo da solo anche senza query',async t=>{
+  const s=setup(t,1);
+  s.env.QUERIES='{"organization":"esempio"}';
+  s.env.PAT_EXPIRES_ON='2026-03-01';
+  await s.run([]);
+  await s.run([]);
+  assert.deepEqual(s.reads,[]);
+  assert.equal(s.messages.length,1);
+  assert.match(s.messages[0].text,/PAT/);
+  assert.equal(s.state().lastSuccess,undefined);
+});
+
+test('Telegram: /list non accorcia le notifiche e resta nei limiti con 40 query corpose', async t=>{
+  const s=setup(t,40);
+  await s.run(...s.queries.map(()=>[]));
+  s.updates=[cmd('/list',2)];
+  await s.run(...s.queries.map((q,i)=>Array.from({length:50},(_,j)=>1000000000+1000*i+j)));
+  assert.equal(s.messages.length,2);
+  assert.ok(s.messages.every(m=>m.text.length<=4096));
+  assert.match(s.messages[0].text,/#1000039000/);
+  assert.match(s.messages[1].text,/Cloudflare[\s\S]*Coda 40/);
+});

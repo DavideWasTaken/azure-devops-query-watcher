@@ -11,6 +11,29 @@ const getApi = () => {
 const guid = 'a9110bbc-65b9-4Ea6-b1a0-063000231af5'
 const prefix = 'https://dev.azure.com/Contoso/Mio%20progetto/_queries/query/'
 const example = {alias:'Attività 1', url:prefix+guid}
+test('la modalità Telegram genera QUERIES con il solo nome dell’organizzazione',()=>{
+  const {makeSecret} = getApi()
+  for (const organization of ['contoso', 'Org-42', '7', 'x'.repeat(50)]) {
+    assert.equal(makeSecret(' ' + organization + ' '), JSON.stringify({organization}))
+  }
+})
+test('l’organizzazione deve essere un nome semplice, senza URL o parametri',()=>{
+  const {makeSecret} = getApi()
+  for (const value of ['', ' ', '-team', 'team-', '_team', 'team.1', 'team 1', 'è', 'a'.repeat(51),
+    'https://dev.azure.com/contoso', 'contoso/Backend', 'contoso?x', 'contoso#1', '<script>', 'a\nb']) {
+    assert.throws(()=>makeSecret(value), /organizzazione/)
+  }
+})
+test('la guida separa le due configurazioni e mostra i comandi consentiti',()=>{
+  const page = markup.split('<script')[0]
+  assert.match(page, /<input[^>]*type="radio"[^>]*name="mode"[^>]*id="mode-chat"[^>]*checked/)
+  assert.match(page, /<input[^>]*type="radio"[^>]*name="mode"[^>]*id="mode-fixed"/)
+  assert.ok(page.includes('id="organization"'))
+  assert.ok(page.includes('id="fixed-fields" hidden'))
+  for (const command of ['/add', '/list', '/remove Bug urgenti']) {
+    assert.ok(page.includes('<code>' + command + '</code>'), command)
+  }
+})
 test('URL salvati e alias, due query, canonicalizzazione',()=>{
   const {makeSecret} = getApi()
   const other = {alias:'Altra_coda-2',url:prefix+guid.slice(0,-1)+'a/?foo=bar#section'}

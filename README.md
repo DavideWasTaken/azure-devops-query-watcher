@@ -23,11 +23,11 @@ The first successful read of each query is silent. Edits, reordering and exits a
 
 ## Quick start
 
-If you already use the KV version, [upgrade in place](#upgrade-from-kv). For a new installation, use one deployment method and a dedicated bot.
+**Already using D1?** Deploy just the updated [worker.mjs](worker.mjs) to your existing Worker. Keep the same database, secrets and trigger. If you use KV, [upgrade in place](#upgrade-from-kv).
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) using `/newbot`. Leave webhooks off and keep other clients from polling this bot.
 2. Create an [Azure DevOps PAT](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops) for one organization with **Work Items → Read**. Set an expiration date. Choose saved **Flat list of work items** queries accessible through the [query by ID API](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/wiql/query-by-id?view=azure-devops-rest-7.1).
-3. Extract the ZIP and open **Avvio.html** locally. This offline guide is in Italian. Enter a short alias and the saved URL for each query. Select **Copia QUERIES** and **Copia PAIR_CODE** as needed. Keep the page open through pairing. Reloading generates a different code.
+3. Extract the ZIP and open **Avvio.html** locally. In this offline Italian guide, enter just your Azure DevOps organization name to add queries later via Telegram. For fixed queries, enter each alias and saved URL instead. Use **Copia QUERIES** and **Copia PAIR_CODE**. Keep the page open through pairing. Reloading generates a different code.
 4. Click **Deploy to Cloudflare** above. The [deployment flow](https://developers.cloudflare.com/workers/platform/deploy-buttons/) creates a copy of the repository in your Git account and provisions a dedicated D1 database bound as `DB`. Enter the four secrets below and finish deployment. If a prompt is missing, add the value as a **Secret** under **Settings → Variables and Secrets**.
 5. Immediately before or after deployment, use **Copia comando** to send `/start <PAIR_CODE>` with your actual code in a **private chat with your bot**. Keep the code private. Send `/status` after the first scheduled run. Once the bot replies, remove the `PAIR_CODE` secret and save.
 
@@ -35,7 +35,7 @@ If you already use the KV version, [upgrade in place](#upgrade-from-kv). For a n
 | --- | --- |
 | `AZURE_PAT` | Read-only Azure DevOps token |
 | `TELEGRAM_TOKEN` | BotFather token |
-| `QUERIES` | JSON array from the guide, up to 40 queries in one organization and 5 KB total |
+| `QUERIES` | Organization only, e.g. `{"organization":"contoso"}`, or a JSON array of fixed queries. The secret can hold up to 5 KB. |
 | `PAIR_CODE` | Temporary random code of 32 lowercase hexadecimal characters |
 
 [.dev.vars.example](.dev.vars.example) lists the secret names for setup. Enter token values only in [Cloudflare Secrets](https://developers.cloudflare.com/workers/configuration/secrets/). Keep them out of the guide, chat, source files, logs and GitHub issues.
@@ -50,6 +50,9 @@ The Worker polls Telegram once a minute without a public HTTP endpoint. A new [C
 | --- | --- |
 | `/status` | Check health, the last successful run and uncertain delivery status. |
 | `/check` | Run an extra check and reply even if there are no new work items. |
+| `/add` | Show instructions. Include an alias and a saved query URL to start monitoring it. |
+| `/list` | List all aliases and show whether each comes from Cloudflare or Telegram. |
+| `/remove Bug urgenti` | Stop monitoring a query added via chat. The saved Azure query stays intact. |
 
 Apart from command replies and PAT alerts, the bot only sends new entries. The first Azure 401, 403 or redirect triggers an access warning. Check token expiry, permissions and organization policies. These responses alone cannot confirm expiry.
 
@@ -63,7 +66,19 @@ Optional text variables in the Worker settings
 
 ## Query configuration
 
-For a saved URL such as `https://dev.azure.com/contoso/Backend/_queries/query/11111111-2222-4333-8444-555555555555`, the final GUID identifies the query. A sample `QUERIES` value follows.
+**From Telegram** — In the paired private chat, send one line with an alias of 1–32 letters, digits, spaces, hyphens or underscores followed by a standard `dev.azure.com` URL. Telegram sees the URL, so strip any parameters before sending.
+
+```text
+/add Bug urgenti https://dev.azure.com/contoso/Backend/_queries/query/11111111-2222-4333-8444-555555555555
+```
+
+The bot verifies access and the flat list format in Azure, then saves the query and confirms. Existing items trigger no alert. D1 stores the organization, project, query GUID and alias across restarts.
+
+The bot processes up to four `/add` or `/remove` commands per minute. Additional commands stay in the queue.
+
+**Fixed queries** — Manage these only in the Cloudflare `QUERIES` secret. You can combine both sources within one organization, up to 40 queries total. If you add a fixed query with the same alias or ID as a query already registered via chat, the chat entry pauses and can resume when you resolve the conflict.
+
+This example configures two fixed queries.
 
 ```json
 [
@@ -72,7 +87,7 @@ For a saved URL such as `https://dev.azure.com/contoso/Backend/_queries/query/11
 ]
 ```
 
-Replace the entire `QUERIES` secret to add or remove queries. Renaming an alias preserves its history. Editing filters can bring existing items into the results. Removing the trigger pauses both polling and commands.
+Renaming a fixed alias preserves its history. Editing filters can bring existing items into the results. Removing the trigger pauses both polling and commands.
 
 ## Privacy and reliability
 
