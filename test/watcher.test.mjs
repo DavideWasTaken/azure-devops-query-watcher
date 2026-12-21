@@ -44,10 +44,12 @@ function setup(t, count = 2) {
       rig.next += 1800000;
       return rig.tick(time);
     },
-    async tick(time) {
+    async tick(time, delay = 0) {
+      rig.now = time + delay;
       return worker.scheduled({ cron: '* * * * *', scheduledTime: time }, env, {});
     }
   };
+  t.mock.method(Date, 'now', () => rig.now);
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(input);
     rig.calls.push({ url, init });
@@ -199,9 +201,13 @@ test('risposte non valide, query gerarchiche o ID anomali lasciano intatto lo st
   await s.run([77]);
   for (const bad of [{queryType:'tree', workItemRelations:[]}, {queryType:'flat'}, [0], ['2'], new Response('HTML')]) {
     await assert.rejects(s.run(bad));
+    assert.deepEqual(s.state().snapshots[query(1).id],[77]);
   }
   await s.run([77]);
-  assert.equal(s.messages.length, 0);
+  assert.equal(s.messages.length, 2);
+  assert.match(s.messages[0].text,/Coda 1/);
+  assert.match(s.messages[1].text,/ripristin/i);
+  assert.doesNotMatch(JSON.stringify(s.messages),/#77|PAT/);
 });
 
 test('dopo un rifiuto Telegram ritenta gli ingressi ancora presenti', async t => {
@@ -242,9 +248,13 @@ test('un redirect di Azure viene respinto senza seguire la destinazione', async 
   const s = setup(t, 1);
   await s.run([]);
   await assert.rejects(s.run(Response.redirect('https://invalid.example/',302)), /302/);
-  assert.equal(s.calls.length, 5);
-  assert.equal(s.messages.length, 1);
-  assert.match(s.messages[0].text, /PAT/);
+  assert.equal(s.calls.length, 4); // Due polling e due letture, nessun invio al primo errore.
+  assert.ok(s.calls.every(c=>c.url.hostname!=='invalid.example'));
+  assert.equal(s.messages.length, 0);
+  s.updates=[privateMessage(123,'/status',2)];
+  await s.tick(at('09:30')+1000);
+  assert.match(s.messages[0].text, /HTTP 302/);
+  assert.doesNotMatch(s.messages[0].text, /PAT|invalid\.example/);
 });
 
 test('gli errori di rete non mostrano token o risposte private', async t => {
@@ -277,6 +287,212 @@ test('un riepilogo ampio resta entro il limite Telegram e include tutte le query
 });
 
 const at = (hhmm) => Date.parse('2026-03-01T' + hhmm + ':00Z');
+
+const httpFailure = (status,headers={}) => new Response('dettagli privati', {
+  status, headers:{'Content-Type':'text/html', ...headers}
+});
+
+test('riprove selettive: 503 HTML poi rete, recupero silenzioso e confronto con gli ID precedenti', async t=>{
+  const s=setup(t,3);
+  await s.run([3],[5],[]);
+  await assert.rejects(s.run([3,4],httpFailure(503),[]),/503/);
+  assert.equal(s.messages.length,1);
+  assert.match(s.messages[0].text,/#4/);
+  assert.doesNotMatch(s.messages[0].text,/PAT|Coda 2|503|negato/);
+  await s.tick(at('09:30')+2000);
+  assert.equal(s.reads.length,6);
+  s.rows[1]=new Error('dettagli privati');
+  await assert.rejects(s.tick(at('09:31')));
+  assert.equal(s.state().lastSuccess,at('09:00'));
+  s.rows[1]=[5,6];
+  await s.tick(at('09:32'));
+  assert.deepEqual(s.reads,[0,1,2,0,1,2,1,1]);
+  assert.equal(s.messages.length,2);
+  assert.match(s.messages[1].text,/#6/);
+  assert.doesNotMatch(s.messages[1].text,/#5|ripristin|PAT/i);
+  assert.equal(s.state().lastSuccess,at('09:32'));
+  assert.equal(s.state().errors,0);
+  await s.tick(at('09:33'));
+  assert.equal(s.reads.length,8);
+});
+
+for (const [status,cause] of [
+  [503,/temporane/i],[429,/limit/i],[403,/permess/i],[404,/trovata|accessibile/i],
+  [302,/reindirizz/i],[203,/inattesa|accesso/i],[200,/inattesa|HTML/i],[0,/rete|timeout/i]
+]) {
+  test('diagnosi per query senza falso allarme PAT · '+(status||'rete'),async t=>{
+    const s=setup(t,2);
+    await s.run([4],[9]);
+    const unavailable=status?httpFailure(status):new Error('dettagli privati');
+    await assert.rejects(s.run([4],unavailable));
+    await assert.rejects(s.tick(at('09:31')));
+    assert.equal(s.messages.length,0);
+    await assert.rejects(s.tick(at('09:32')));
+    assert.equal(s.messages.length,1);
+    const msg=s.messages[0].text;
+    assert.match(msg,cause);
+    assert.match(msg,/Coda 2/);
+    assert.match(msg,/3 tentativi/i);
+    if (status) assert.match(msg,new RegExp('HTTP '+status+'\\b'));
+    assert.doesNotMatch(msg,/Coda 1|PAT|01234567|dettagli privati|esempio/);
+    assert.doesNotMatch(JSON.stringify(s.state()),/dettagli privati|PAT_di_esempio/);
+    await s.tick(at('09:33'));
+    assert.equal(s.reads.length,6);
+    await s.run([4],[9,10]);
+    const restored=s.messages[1].text;
+    assert.match(restored,/ripristin/i);
+    assert.match(restored,/Coda 2/);
+    assert.match(restored,/#10/);
+    assert.doesNotMatch(restored,/#9/);
+    await s.run([4],[9,10]);
+    assert.equal(s.messages.length,2);
+  });
+}
+
+test('/check e /status mostrano le riprove, 429 rispetta Retry-After anche con controllo forzato',async t=>{
+  const s=setup(t,2);
+  await s.run([5],[3]);
+  s.updates=[cmd('/check',2),cmd('/status',3)];
+  s.rows[0]=httpFailure(429,{'Retry-After':'150'});
+  await assert.rejects(s.tick(at('09:28')),/429/);
+  let text=s.messages.map(m=>m.text).join('\n');
+  assert.match(text,/1\/2 query riuscite/);
+  assert.match(text,/Coda 1/);
+  assert.match(text,/HTTP 429/);
+  assert.match(text,/1\/3/);
+  s.rows[0]=[5];
+  s.updates=[cmd('/check',4)];
+  await s.tick(at('09:29'));
+  assert.doesNotMatch(s.messages.at(-1).text,/2\/2 query riuscite/);
+  await s.tick(at('09:30'));
+  assert.deepEqual(s.reads,[0,1,0,1,1,1]);
+  assert.equal(s.state().lastSuccess,at('09:00'));
+  await s.tick(at('09:31'));
+  assert.deepEqual(s.reads,[0,1,0,1,1,1,0]);
+  assert.equal(s.state().lastSuccess,at('09:31'));
+  assert.equal(s.messages.length,2);
+});
+
+test('Retry-After in secondi decorre dalla risposta, anche se il cron è partito in ritardo',async t=>{
+  const s=setup(t,1);
+  await s.run([]);
+  s.rows[0]=httpFailure(429,{'Retry-After':'60'});
+  await assert.rejects(s.tick(at('09:30'),40000),/429/);
+  s.rows[0]=[1];
+  await s.tick(at('09:31'));
+  assert.deepEqual(s.reads,[0,0]);
+  await s.tick(at('09:32'));
+  assert.deepEqual(s.reads,[0,0,0]);
+  assert.match(s.messages[0].text,/#1/);
+});
+
+test('Retry-After in formato HTTP-date e riprove indipendenti non nascondono gli errori sospesi',async t=>{
+  const s=setup(t,2);
+  await s.run([1],[2]);
+  const wait=new Date(at('09:34')).toUTCString();
+  await assert.rejects(s.run(httpFailure(503,{'Retry-After':wait}),httpFailure(403)));
+  s.rows[1]=[2,3];
+  await s.tick(at('09:31'));
+  assert.deepEqual(s.reads,[0,1,0,1,1]);
+  assert.match(s.messages[0].text,/#3/);
+  assert.equal(s.state().lastSuccess,at('09:00'));
+  assert.equal(s.state().errors,1);
+  s.updates=[cmd('/status',2)];
+  await s.tick(at('09:32'));
+  assert.match(s.messages[1].text,/Coda 1.*HTTP 503.*1\/3/);
+  assert.doesNotMatch(s.messages[1].text,/Coda 2|403|PAT/);
+  s.rows[0]=[1,4];
+  await s.tick(at('09:34'));
+  assert.deepEqual(s.reads,[0,1,0,1,1,0]);
+  assert.match(s.messages[2].text,/#4/);
+  assert.doesNotMatch(s.messages[2].text,/#1|ripristin/);
+  assert.equal(s.state().lastSuccess,at('09:34'));
+});
+
+test('un 503 HTML durante /add viene spiegato subito senza creare una query o riprovare',async t=>{
+  const s=setup(t,1);
+  s.env.QUERIES='{"organization":"esempio"}';
+  s.updates.push(cmd('/add Bug '+link(1),2));
+  await s.run(httpFailure(503));
+  await s.tick(at('09:01'));
+  assert.deepEqual(s.reads,[0]);
+  assert.equal(s.messages.length,1);
+  assert.match(s.messages[0].text,/non aggiunta.*temporaneo.*HTTP 503/);
+  assert.doesNotMatch(s.messages[0].text,/PAT|dettagli privati/);
+  assert.equal(s.state().errors,0);
+});
+
+test('la rimozione interrompe le riprove e non annuncia un falso ripristino',async t=>{
+  const s=setup(t,1);
+  s.env.QUERIES='{"organization":"esempio"}';
+  s.updates.push(cmd('/add Bug '+link(1),2));
+  await s.run([1]);
+  await assert.rejects(s.run(httpFailure(503)));
+  await assert.rejects(s.tick(at('09:31')));
+  s.updates=[cmd('/remove Bug',3),cmd('/status',4)];
+  await s.tick(at('09:32'));
+  assert.equal(s.reads.length,3);
+  assert.match(s.messages.at(-1).text,/interrotto/);
+  assert.doesNotMatch(s.messages.at(-1).text,/ripristin|503|3 tentativi/i);
+  assert.equal(s.state().errors,0);
+  s.updates=[cmd('/add Bug '+link(1),5)];
+  s.rows[0]=[8];
+  await s.tick(at('09:33'));
+  assert.doesNotMatch(s.messages.at(-1).text,/ripristin|#8/i);
+});
+
+test('se Telegram rifiuta l’allarme, nessun ripristino orfano al controllo successivo',async t=>{
+  const s=setup(t,1);
+  await s.run([]);
+  await assert.rejects(s.run(httpFailure(503)));
+  await assert.rejects(s.tick(at('09:31')));
+  s.response={ok:false};
+  await assert.rejects(s.tick(at('09:32')),/Telegram/);
+  assert.equal(s.messages.length,1);
+  s.response={ok:true};
+  await s.run([7]);
+  assert.match(s.messages.at(-1).text,/#7/);
+  assert.doesNotMatch(s.messages.at(-1).text,/ripristin/i);
+});
+
+test('consegna incerta di un allarme, nessun duplicato e ripristino comprensibile da solo',async t=>{
+  const s=setup(t,1);
+  await s.run([]);
+  await assert.rejects(s.run(httpFailure(503)));
+  await assert.rejects(s.tick(at('09:31')));
+  s.response=new Error('timeout');
+  await assert.rejects(s.tick(at('09:32')),/Telegram/);
+  s.response={ok:true};
+  await assert.rejects(s.run(httpFailure(503)),/503/);
+  assert.equal(s.messages.length,1);
+  await s.run([]);
+  assert.match(s.messages[1].text,/ripristin.*3 (errori|tentativi)/i);
+  assert.match(s.messages[1].text,/Coda 1/);
+  assert.equal(s.state().uncertainAt,at('09:32'));
+});
+
+test('40 query: diagnosi, ripristino, stato e lista rispettano i limiti Telegram',async t=>{
+  const s=setup(t,40);
+  s.queries.forEach((q,i)=>q.alias='𐐀'.repeat(30)+String(i).padStart(2,'0'));
+  s.env.QUERIES=JSON.stringify(s.queries);
+  await s.run(...s.queries.map(()=>[]));
+  await assert.rejects(s.run(...s.queries.map((q,i)=>httpFailure([503,401,403,302,429,404,400,203][i%8]))));
+  await assert.rejects(s.tick(at('09:31')));
+  s.updates=[cmd('/status',2),cmd('/list',3)];
+  await assert.rejects(s.tick(at('09:32')));
+  assert.ok(s.messages.every(m=>m.text.length<=4096&&m.text.isWellFormed()));
+  const warnings=s.messages.map(m=>m.text).join('\n');
+  assert.match(warnings,/3 tentativi/);
+  s.messages.length=0;
+  await s.run(...s.queries.map((q,i)=>[1000000+i]));
+  const restored=s.messages.map(m=>m.text).join('\n');
+  assert.match(restored,/ripristin/i);
+  for(const [i,q] of s.queries.entries()){
+    assert.ok(warnings.includes(q.alias));
+    assert.ok(restored.includes(q.alias)&&restored.includes('#'+(1000000+i)));
+  }
+  assert.ok(s.messages.every(m=>m.text.length<=4096&&m.text.isWellFormed()));
+});
 
 test('regressione: rifiuto Telegram e rientro contemporaneo in un’altra query', async t => {
   const s = setup(t);
@@ -313,6 +529,21 @@ test('nessun invio prima di aver salvato lo stato', async t => {
   s.failSave = false;
   await s.run([5]);
   assert.equal(s.messages.length,1);
+});
+
+test('/status mostra solo invii pendenti esclusi dal riepilogo di questo controllo',async t=>{
+  const s=setup(t,1);
+  await s.run([]);
+  s.response={ok:false};
+  await assert.rejects(s.run([19]), /Telegram/);
+  s.response={ok:true};
+  s.updates=[cmd('/status',2)];
+  await s.tick(at('09:31'));
+  assert.match(s.messages.at(-1).text,/attesa di conferma · 1/);
+  s.updates=[cmd('/status',3)];
+  await s.run([19,20]);
+  assert.match(s.messages.at(-1).text,/#19.*#20/);
+  assert.doesNotMatch(s.messages.at(-1).text,/attesa di conferma/);
 });
 
 test('un rifiuto HTTP 429 conserva anche i ticket usciti prima del nuovo tentativo', async t => {
@@ -401,35 +632,58 @@ test('/check immediato e idempotente, coalescenza con la mezz’ora e conferma s
   assert.match(s.messages[1].text,/nessun/i);
 });
 
-test('PAT rifiutato: un avviso per episodio, ultimo successo conservato, poi recupero', async t => {
+test('PAT rifiutato: terzo errore, un avviso per episodio, ultimo successo conservato, poi recupero', async t => {
   const s = setup(t,1);
   await s.run([1]);
   await assert.rejects(s.run(new Response('',{status:401})),/401/);
-  await assert.rejects(s.run(new Response('',{status:403})),/403/);
+  await assert.rejects(s.tick(at('09:31')),/401/);
+  assert.equal(s.messages.length,0);
+  await assert.rejects(s.tick(at('09:32')),/401/);
+  await s.tick(at('09:33'));
+  assert.equal(s.reads.length,4);
+  await assert.rejects(s.run(new Response('',{status:401})),/401/);
   assert.equal(s.messages.length,1);
   assert.match(s.messages[0].text,/PAT/);
+  assert.match(s.messages[0].text,/HTTP 401/);
+  assert.match(s.messages[0].text,/Coda 1/);
   assert.doesNotMatch(s.messages[0].text,/PAT_di_esempio/);
   s.updates=[privateMessage(123,'/status',2)];
   await s.tick(at('10:01'));
   assert.match(s.messages[1].text,/09:00/);
   assert.match(s.messages[1].text,/10:00/);
   assert.match(s.messages[1].text,/PAT/);
+  assert.match(s.messages[1].text,/Coda 1/);
+  assert.match(s.messages[1].text,/3\/3/);
   await s.run([1]);
-  assert.equal(s.messages.length,2);
+  assert.match(s.messages[2].text,/ripristin/i);
+  assert.match(s.messages[2].text,/Coda 1/);
+  await s.run([1]);
+  assert.equal(s.messages.length,3);
   await assert.rejects(s.run(new Response('',{status:401})),/401/);
   assert.equal(s.messages.length,3);
+  await assert.rejects(s.tick(at('11:31')),/401/);
+  await assert.rejects(s.tick(at('11:32')),/401/);
+  assert.equal(s.messages.length,4);
 });
 
-test('il PAT torna valido anche se una query è stata eliminata', async t => {
+test('il ripristino è per query anche se un’altra rimane in errore', async t => {
   const s = setup(t);
   await s.run([], []);
   const denied = () => new Response('', {status:401});
   await assert.rejects(s.run(denied(), denied()), /401/);
+  await assert.rejects(s.tick(at('09:31')), /401/);
+  await assert.rejects(s.tick(at('09:32')), /401/);
+  assert.match(s.messages[0].text,/Coda 1[\s\S]*Coda 2/);
   await assert.rejects(s.run([], new Response('', {status:404})), /404/);
-  assert.equal(s.state().denied, false);
+  assert.match(s.messages.at(-1).text,/ripristin/i);
+  assert.match(s.messages.at(-1).text,/Coda 1/);
+  assert.doesNotMatch(s.messages.at(-1).text,/Coda 2/);
   assert.equal(s.state().lastSuccess, at('09:00'));
-  await assert.rejects(s.run(denied(), denied()), /401/);
+  assert.equal(s.state().errors,1);
   assert.equal(s.messages.length, 2);
+  await s.run([], []);
+  assert.match(s.messages[2].text,/Coda 2/);
+  assert.doesNotMatch(s.messages[2].text,/Coda 1/);
 });
 
 test('scadenza facoltativa in UTC: una volta per data, senza divulgare il PAT', async t => {

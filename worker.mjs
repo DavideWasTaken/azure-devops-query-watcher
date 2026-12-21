@@ -49,23 +49,46 @@ async function request(service, url, init) {
     // Non inoltrare le credenziali a un URL di reindirizzamento. Anche i 3xx falliscono sotto.
     response = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(15000) });
   } catch {
-    throw new Error(service + ' non raggiungibile o richiesta scaduta.');
+    throw Object.assign(new Error(service + ' non raggiungibile o richiesta scaduta.'), {network: true});
   }
   const status = response.status;
-  const auth = service === 'Azure DevOps' && (status === 401 || status === 403 || status === 203 ||
-    (status >= 300 && status < 400) || response.headers.get('content-type')?.includes('text/html'));
-  if (!response.ok || auth) {
+  const unexpected = service === 'Azure DevOps' && (status === 203 || /text\/html/i.test(response.headers.get('content-type')));
+  if (!response.ok || unexpected) {
     let rejected = status >= 400 && status < 500 && status !== 408;
     if (service === 'Telegram' && !rejected) {
       // Un 5xx di un proxy, da solo, non dice se il bot ha ricevuto il messaggio.
       const body = await response.json().catch(() => null);
       rejected = body?.ok === false;
     }
-    throw Object.assign(new Error(service + ' HTTP ' + status), {auth: Boolean(auth), rejected});
+    const retryAfter = status === 429 || status === 503 ? response.headers.get('retry-after') : null;
+    throw Object.assign(new Error(service + ' HTTP ' + status), {status, retryAfter, rejected});
   }
   try { return await response.json(); } catch {
-    throw new Error(service + ' ha restituito una risposta non valida.');
+    throw Object.assign(new Error(service + ' ha restituito una risposta non valida.'), {status});
   }
+}
+
+// Il codice HTTP ha precedenza sul formato della risposta. Anche un 503 può essere HTML.
+function diagnosis({status, network}) {
+  if (network) return 'Errore di rete o timeout';
+  if (status === 401) return 'Autenticazione rifiutata. Verifica la validità del PAT';
+  if (status === 403) return 'Accesso negato. Verifica permessi e regole aziendali';
+  if (status === 404) return 'Query non trovata o non accessibile';
+  if (status === 429) return 'Limite di richieste raggiunto';
+  if (status === 408 || status >= 500) return 'Errore temporaneo di Azure';
+  if (status >= 400) return 'Richiesta rifiutata da Azure';
+  if (status >= 300) return 'Reindirizzamento inatteso';
+  if (status) return 'Risposta inattesa di Azure';
+  return 'Verifica che la query restituisca un elenco semplice';
+}
+
+function nextAttempt(time, retryAfter) {
+  const nextMinute = (Math.floor(time / 60000) + 1) * 60000;
+  if (!retryAfter) return nextMinute;
+  // La risposta può arrivare ben dopo l'orario pianificato del cron.
+  const until = /^\d+(?:\.\d+)?$/.test(retryAfter)
+    ? Date.now() + Math.ceil(Number(retryAfter) * 1000) : Date.parse(retryAfter);
+  return Number.isSafeInteger(until) ? Math.max(nextMinute, until) : nextMinute;
 }
 
 async function telegram(env, method, body) {
@@ -168,6 +191,8 @@ async function manageQueries(env, config, state, requests) {
         state.added = state.added.filter(item => item.id !== q.id);
         delete state.snapshots[q.id];
         delete state.pending[q.id];
+        delete state.issues[q.id];
+        delete state.reported[q.id];
         queries = activeQueries(config, state);
         replies.push('Monitoraggio interrotto per «' + q.alias + '».');
       }
@@ -183,8 +208,7 @@ async function manageQueries(env, config, state, requests) {
       } else {
         let ids;
         try { ids = await readIds(env, q); } catch (error) {
-          replies.push(error.auth ? 'Query non aggiunta. Controlla il PAT e i permessi di lettura.'
-            : 'Query non aggiunta. Verifica il link, l’accesso e il formato a elenco semplice, poi riprova.');
+          replies.push('Query non aggiunta. ' + diagnosis(error) + httpCode(error) + '.');
           continue;
         }
         state.added ??= [];
@@ -205,11 +229,8 @@ async function manageQueries(env, config, state, requests) {
   }
   // Elimina anche gli invii pendenti appena la query smette di essere monitorata.
   const active = new Set(queries.map(q => q.id));
-  for (const id of Object.keys(state.snapshots)) {
-    if (!active.has(id)) {
-      delete state.snapshots[id];
-      delete state.pending[id];
-    }
+  for (const map of [state.snapshots, state.pending, state.issues, state.reported]) {
+    for (const id of Object.keys(map)) if (!active.has(id)) delete map[id];
   }
   return {queries, seeded, reply: replies.join('\n')};
 }
@@ -335,17 +356,29 @@ async function withState(env, run) {
   }
 }
 
-async function scan(env, queries, state, time, seeded) {
+const maxAttempts = 3;
+const retryDue = (issue, time) => issue && issue.attempts < maxAttempts && time >= issue.next;
+
+async function scan(env, queries, state, time, seeded, full) {
   const failures = [];
-  let denied = false;
+  let attempted = seeded.size > 0;
   for (const [i, q] of queries.entries()) {
     if (seeded.has(q.id)) continue; // /add ha già eseguito la prima lettura in questo ciclo.
+    const previous = state.issues[q.id];
+    if (!full && !retryDue(previous, time)) continue;
+    if (full && previous && time < previous.next) continue;
+    attempted = true;
     let ids;
     try { ids = await readIds(env, q); } catch (error) {
       failures.push('Query ' + (i + 1) + ' — ' + error.message);
-      if (error.auth) denied = true;
+      state.issues[q.id] = {
+        status: error.status, network: error.network,
+        attempts: Math.min(maxAttempts, (previous?.attempts ?? 0) + 1),
+        next: nextAttempt(time, error.retryAfter)
+      };
       continue;
     }
+    delete state.issues[q.id];
     const before = state.snapshots[q.id];
     // Memorizza anche le uscite. La consegna dei nuovi ingressi è indipendente.
     state.snapshots[q.id] = ids;
@@ -354,15 +387,10 @@ async function scan(env, queries, state, time, seeded) {
     const added = ids.filter(id => !known.has(id));
     if (added.length) state.pending[q.id] = [...new Set([...(state.pending[q.id] ?? []), ...added])];
   }
-  if (queries.length) state.lastAttempt = time;
-  state.errors = failures.length;
-  if (denied && !state.denied) state.warnAccess = true;
-  if (denied) state.denied = true;
-  if (!queries.length || (!denied && failures.length < queries.length)) {
-    state.denied = false;
-    state.warnAccess = false;
+  if (attempted) {
+    state.lastAttempt = time;
+    if (!Object.keys(state.issues).length) state.lastSuccess = time;
   }
-  if (queries.length && !failures.length) state.lastSuccess = time;
   const expiry = env.PAT_EXPIRES_ON;
   if (expiry && new Date(time).toISOString().slice(0, 10) >= expiry && state.reminded !== expiry) {
     state.warnDate = expiry;
@@ -372,24 +400,57 @@ async function scan(env, queries, state, time, seeded) {
   return failures;
 }
 
-function statusText(state, total) {
+const httpCode = issue => issue.status ? ' · HTTP ' + issue.status : '';
+
+// Raggruppa le cause per lasciare spazio a tutti e 40 gli alias anche con caratteri Unicode.
+function issueDetails(queries, issues, showAttempts) {
+  const causes = new Map();
+  for (const q of queries) {
+    const issue = issues[q.id];
+    if (!issue) continue;
+    const reason = diagnosis(issue);
+    if (!causes.has(reason)) causes.set(reason, []);
+    const progress = showAttempts ? ' · ' + issue.attempts + '/' + maxAttempts : '';
+    causes.get(reason).push('• ' + q.alias + httpCode(issue) + progress);
+  }
+  return [...causes].map(([reason, lines]) => reason + '\n' + lines.join('\n')).join('\n\n');
+}
+
+function healthChanges(queries, {issues, reported}) {
+  const down = queries.filter(q => issues[q.id]?.attempts === maxAttempts && !reported[q.id]);
+  const restored = queries.filter(q => reported[q.id] && !issues[q.id]);
+  const lines = [];
+  const next = {...reported};
+  if (down.length) {
+    lines.push('⚠️ Lettura fallita dopo ' + maxAttempts + ' tentativi\n' + issueDetails(down, issues, false));
+    for (const q of down) next[q.id] = true;
+  }
+  if (restored.length) {
+    lines.push('✅ Lettura ripristinata dopo almeno ' + maxAttempts + ' errori consecutivi\n' +
+      restored.map(q => '• ' + q.alias).join('\n'));
+    for (const q of restored) delete next[q.id];
+  }
+  return {text: lines.join('\n\n'), next};
+}
+
+function statusText(state, total, delivering) {
   const utc = ms => ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'mai';
   const lines = [
     '📋 Stato Azure Boards',
     'Ultimo controllo · ' + utc(state.lastAttempt),
     'Ultimo successo completo · ' + utc(state.lastSuccess),
-    'Query configurate · ' + total + ' · Errori all’ultimo controllo · ' + (state.errors || 0)
+    'Query configurate · ' + total + ' · Query in errore · ' + state.errors
   ];
-  if (state.denied) lines.push('⚠️ Accesso Azure da verificare. Controlla PAT e permessi.');
   if (state.uncertainAt) lines.push('⚠️ Ultima consegna incerta · ' + utc(state.uncertainAt) + '. Nessun reinvio automatico.');
-  const count = Object.values(state.pending).reduce((n, ids) => n + ids.length, 0);
-  if (count) lines.push('Ingressi in attesa di conferma · ' + count);
+  if (!delivering) {
+    const count = Object.values(state.pending).reduce((n, ids) => n + ids.length, 0);
+    if (count) lines.push('Ingressi in attesa di conferma · ' + count);
+  }
   return lines.join('\n');
 }
 
 function clearDelivery(state) {
   state.pending = {};
-  delete state.warnAccess;
   delete state.warnDate;
   delete state.sending;
 }
@@ -408,47 +469,76 @@ async function tick(env, config, time, state, save) {
     return;
   }
 
+  state.issues ??= {};
+  state.reported ??= {};
+  delete state.denied;
+  delete state.warnAccess;
   const {queries, seeded, reply} = await manageQueries(env, config, state, requests);
   // Una lettura per fascia di mezz'ora, anche se il primo tick della fascia salta.
   const slot = Math.floor(time / 1800000);
   const forced = requests.includes('/check');
-  const due = forced || state.slot === undefined || slot > state.slot;
-  const notices = [], groups = [];
+  const full = forced || state.slot === undefined || slot > state.slot;
+  const due = full || Object.values(state.issues).some(issue => retryDue(issue, time));
+  const packets = [];
+  // Ogni blocco entra in un messaggio. Aggiungerlo in coda conserva gli offset dei link.
+  function append(text, reported) {
+    if (!text) return;
+    let packet = packets.at(-1);
+    if (packet && packet.payload.text.length + text.length + 2 <= 4096) {
+      packet.payload.text += '\n\n' + text;
+    } else {
+      packet = {payload: {text}};
+      packets.push(packet);
+    }
+    if (reported) {
+      packet.reported = reported;
+      packet.alert = true;
+    }
+  }
   let failures = [];
   if (due) {
-    failures = await scan(env, queries, state, time, seeded);
-    state.slot = Math.max(slot, state.slot ?? slot);
+    failures = await scan(env, queries, state, time, seeded, full);
+    if (full) state.slot = Math.max(slot, state.slot ?? slot);
+    const groups = [];
     for (const q of queries) {
       if (state.pending[q.id]?.length) groups.push({...q, ids: state.pending[q.id]});
     }
-    if (state.warnAccess) notices.push('⚠️ Accesso ad Azure DevOps negato. Verifica scadenza del PAT e permessi.');
-    if (state.warnDate) notices.push('⏰ Scadenza PAT impostata al ' + state.warnDate + ' UTC. Rinnova il token e aggiorna la data.');
-    if (forced && queries.length) {
-      const message = 'Controllo completato · ' + (queries.length - failures.length) + '/' + queries.length + ' query riuscite.';
-      notices.push(message + (!groups.length && !failures.length ? ' Nessun nuovo ingresso.' : ''));
+    if (groups.length || state.warnDate) {
+      const expiry = state.warnDate ? '⏰ Scadenza PAT impostata al ' + state.warnDate + ' UTC. Rinnova il token e aggiorna la data.' : '';
+      packets.push({payload: await digest(env, groups, expiry), alert: true});
     }
+    const health = healthChanges(queries, state);
+    append(health.text, health.next);
   }
-  if (forced && !queries.length) notices.push('Nessuna query configurata. Usa /add Nome query URL.');
-  if (requests.includes('/status')) notices.push(statusText(state, queries.length));
+  state.errors = Object.keys(state.issues).length;
+  if (forced && queries.length) {
+    const message = 'Controllo completato · ' + (queries.length - state.errors) + '/' + queries.length + ' query riuscite.';
+    append(message + (state.errors ? ' Dettagli in /status.' : !Object.keys(state.pending).length ? ' Nessun nuovo ingresso.' : ''));
+  }
+  if (forced && !queries.length) append('Nessuna query configurata. Usa /add Nome query URL.');
+  if (requests.includes('/status')) {
+    append(statusText(state, queries.length, due));
+    append(issueDetails(queries, state.issues, true));
+  }
+  append(reply);
 
-  if (groups.length || notices.length || reply) {
-    const payload = await digest(env, groups, notices.join('\n'));
-    const combined = [payload.text,reply].filter(Boolean).join('\n\n');
-    const separate = combined.length > 4096;
-    if (!separate) payload.text = combined;
-    const send = message => telegram(env, 'sendMessage', {
-      chat_id: state.chat, ...message, protect_content: true,
-      link_preview_options: {is_disabled:true}
-    });
-    const alert = Boolean(groups.length || (due && (state.warnAccess || state.warnDate)));
+  if (!packets.length) await save();
+  for (const [i, {payload, alert, reported}] of packets.entries()) {
+    if (i) await new Promise(resolve => setTimeout(resolve, 1100));
     // Salva ID, cursore e tentativo prima del POST. Solo un rifiuto esplicito è ripetibile.
+    const previous = state.reported;
+    if (reported) state.reported = reported;
     if (alert) state.sending = time;
     await save();
     try {
-      await send(payload);
+      await telegram(env, 'sendMessage', {
+        chat_id: state.chat, ...payload, protect_content: true,
+        link_preview_options: {is_disabled:true}
+      });
     } catch (error) {
       if (alert && error.rejected) {
         delete state.sending;
+        state.reported = previous;
         await save();
       }
       throw error;
@@ -457,13 +547,6 @@ async function tick(env, config, time, state, save) {
       clearDelivery(state);
       await save();
     }
-    if (separate) {
-      // L'elenco amministrativo non deve sottrarre spazio agli avvisi sui ticket.
-      await new Promise(resolve => setTimeout(resolve, 1100));
-      await send({text: reply});
-    }
-  } else {
-    await save();
   }
   if (pollError) throw pollError;
   if (failures.length) throw new Error(failures.join(' | '));

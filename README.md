@@ -19,7 +19,7 @@ Urgent (2)
 #103  #109
 ```
 
-The first successful read of each query is silent. Edits, reordering and exits alone produce no digest. A ticket that leaves and returns counts again if the watcher observed its absence. Changes entirely between polls are invisible.
+The first successful read of each query records the existing items without reporting them as new. Edits, reordering and exits alone produce no digest. A ticket that leaves and returns counts again if the watcher observed its absence. Changes entirely between polls are invisible.
 
 ## Quick start
 
@@ -44,25 +44,37 @@ The first successful read of each query is silent. Edits, reordering and exits a
 
 ## Commands and alerts
 
-The Worker polls Telegram once a minute without a public HTTP endpoint. A new [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) can take up to 15 minutes to activate. After pairing, only the linked private chat can issue commands. Expect a response within about a minute. Azure checks run on the hour, on the half-hour and on demand.
+The Worker polls Telegram once a minute without a public HTTP endpoint. A new [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) can take up to 15 minutes to activate. After pairing, only the linked private chat can issue commands. Expect a response within about a minute. Regular Azure checks run on the hour and on the half-hour.
 
 | Command | Result |
 | --- | --- |
-| `/status` | Check health, the last successful run and uncertain delivery status. |
+| `/status` | See the last successful run, any uncertain deliveries and each failing query’s alias, attempt count and problem. |
 | `/check` | Run an extra check and reply even if there are no new work items. |
 | `/add` | Show instructions. Include an alias and a saved query URL to start monitoring it. |
 | `/list` | List all aliases and show whether each comes from Cloudflare or Telegram. |
 | `/remove Bug urgenti` | Stop monitoring a query added via chat. The saved Azure query stays intact. |
 
-Apart from command replies and PAT alerts, the bot only sends new entries. The first Azure 401, 403 or redirect triggers an access warning. Check token expiry, permissions and organization policies. These responses alone cannot confirm expiry.
-
-Optional text variables in the Worker settings
+### Optional text variables
 
 | Variable | Effect |
 | --- | --- |
 | `SHOW_TITLES` | Set to `true` to include work item titles when available. Off by default. |
 | `SHOW_LINKS` | Set to `true` to make IDs clickable in Telegram. Off by default. |
-| `PAT_EXPIRES_ON` | Enter `YYYY-MM-DD` for one reminder on that UTC date. Update or remove it when rotating the token. Access warnings also work without this date. |
+| `PAT_EXPIRES_ON` | Enter `YYYY-MM-DD` for one reminder on that UTC date. Update or remove it when rotating the token. Query failure alerts work independently of this setting. |
+
+### When a monitored query fails
+
+The Worker keeps the last valid result and retries only the affected query on the next two one-minute runs. That makes **three attempts in total**. A `Retry-After` header on HTTP 429 or 503 can delay the next attempt. Other queries continue on their usual schedule.
+
+After **three consecutive failures**, the bot sends one Telegram alert for that query with its alias, the likely cause and the HTTP status code when available. It sends a recovery message on the first successful read after the alert. Use `/status` to check progress or `/check` to request a manual check.
+
+| Response | What to check |
+| --- | --- |
+| 401 | Check authentication, including whether the PAT is valid and unexpired. |
+| 403 | Check read permissions and organization policies. |
+| 404 | Verify that the query still exists and the PAT owner can access it. |
+| 203, redirect or unexpected HTML with a 2xx status | Check for a sign-in page or proxy. This response alone does not establish that the PAT expired. |
+| Network error, 429 or 5xx | The problem may be temporary. This includes server errors that return HTML. Check connectivity, rate limits and service status. |
 
 ## Query configuration
 
@@ -72,7 +84,7 @@ Optional text variables in the Worker settings
 /add Bug urgenti https://dev.azure.com/contoso/Backend/_queries/query/11111111-2222-4333-8444-555555555555
 ```
 
-The bot verifies access and the flat list format in Azure, then saves the query and confirms. Existing items trigger no alert. D1 stores the organization, project, query GUID and alias across restarts.
+The bot makes **one validation request** for each new query added with `/add`. If it fails, check the URL, access and flat list format, then send the command again. On success, the bot saves the query and confirms the existing count without alerting on those items. D1 stores the organization, project, query GUID and alias across restarts.
 
 The bot processes up to four `/add` or `/remove` commands per minute. Additional commands stay in the queue.
 

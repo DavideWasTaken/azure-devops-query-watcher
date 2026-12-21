@@ -19,7 +19,7 @@ Urgenti (2)
 #103  #109
 ```
 
-La prima lettura valida di ogni query è silenziosa. Modifiche, riordini e uscite da soli non generano messaggi. Se il bot osserva l’uscita di un ticket, ne segnala il successivo rientro. I passaggi avvenuti interamente tra due controlli restano invisibili.
+La prima lettura valida di ogni query registra i ticket già presenti senza segnalarli come nuovi. Modifiche, riordini e uscite da soli non generano riepiloghi. Se il bot osserva l’uscita di un ticket, ne segnala il successivo rientro. I passaggi avvenuti interamente tra due controlli restano invisibili.
 
 ## Avvio rapido
 
@@ -44,25 +44,37 @@ La prima lettura valida di ogni query è silenziosa. Modifiche, riordini e uscit
 
 ## Comandi e avvisi
 
-Il Worker verifica i comandi su Telegram ogni minuto senza esporre un indirizzo HTTP pubblico. L’attivazione iniziale del [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) può richiedere fino a 15 minuti. Dopo l’abbinamento il bot risponde solo alla chat privata collegata, di norma entro il minuto successivo. I controlli su Azure partono ai minuti 00 e 30 di ogni ora e su richiesta.
+Il Worker verifica i comandi su Telegram ogni minuto senza esporre un indirizzo HTTP pubblico. L’attivazione iniziale del [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) può richiedere fino a 15 minuti. Dopo l’abbinamento il bot risponde solo alla chat privata collegata, di norma entro il minuto successivo. I controlli ordinari su Azure partono ai minuti 00 e 30 di ogni ora.
 
 | Comando | Risultato |
 | --- | --- |
-| `/status` | Mostra lo stato, l’ultimo controllo riuscito e le eventuali consegne dall’esito incerto. |
+| `/status` | Mostra l’ultimo controllo riuscito, le eventuali consegne incerte e, per ogni query in errore, alias, tentativi e problema rilevato. |
 | `/check` | Avvia un controllo aggiuntivo e risponde anche quando non ci sono novità. |
 | `/add` | Mostra le istruzioni. Aggiungi alias e URL della query salvata per iniziare a monitorarla. |
 | `/list` | Elenca tutti gli alias indicando per ciascuno l’origine, Cloudflare o Telegram. |
 | `/remove Bug urgenti` | Interrompe il monitoraggio di una query aggiunta dalla chat. La query su Azure resta intatta. |
 
-Oltre alle risposte ai comandi e agli avvisi sul PAT, il bot segnala solo i nuovi ingressi. Al primo errore 401, 403 o reindirizzamento da Azure ricevi un avviso di accesso. Controlla scadenza, permessi e regole aziendali. Questi segnali da soli non dimostrano che il PAT sia scaduto.
-
-Variabili di testo facoltative nelle impostazioni del Worker
+### Variabili di testo facoltative del Worker
 
 | Variabile | Effetto |
 | --- | --- |
 | `SHOW_TITLES` | Con `true` include i titoli disponibili. Disattivata di default. |
 | `SHOW_LINKS` | Con `true` rende cliccabili gli ID su Telegram. Disattivata di default. |
-| `PAT_EXPIRES_ON` | Usa `YYYY-MM-DD` per ricevere un solo promemoria alla data indicata, in UTC. Aggiorna o rimuovi la data quando rinnovi il PAT. Gli avvisi di accesso funzionano anche senza questa data. |
+| `PAT_EXPIRES_ON` | Usa `YYYY-MM-DD` per ricevere un solo promemoria alla data indicata, in UTC. Aggiorna o rimuovi la data quando rinnovi il PAT. Gli avvisi per le query in errore funzionano anche senza questa data. |
+
+### Se una query monitorata va in errore
+
+Il Worker conserva l’ultimo risultato valido. Riprova solo quella query dopo un minuto e, se serve, dopo un altro minuto. Sono **tre tentativi in totale**, inclusa la prima lettura. Se Azure indica un tempo di attesa con `Retry-After` su HTTP 429 o 503, il Worker lo rispetta. Le altre query proseguono con la cadenza abituale.
+
+Dopo **tre errori consecutivi**, il bot invia un solo avviso Telegram per quella query con alias, causa probabile e codice HTTP, se disponibile. Alla prima lettura valida dopo l’avviso comunica il ripristino. Usa `/status` per seguire i tentativi o `/check` per richiedere un controllo manuale.
+
+| Risposta | Cosa verificare |
+| --- | --- |
+| 401 | Controlla l’autenticazione, inclusa la validità del PAT. |
+| 403 | Verifica i permessi di lettura e le regole dell’organizzazione. |
+| 404 | Verifica che la query esista ancora e sia accessibile al titolare del PAT. |
+| 203, reindirizzamento o HTML inatteso con stato 2xx | Controlla se interviene una pagina di accesso o un proxy. Questa risposta da sola non dimostra che il PAT sia scaduto. |
+| Errore di rete, 429 o 5xx | Il problema può essere temporaneo, anche se il server restituisce HTML. Verifica la connessione, i limiti di richiesta e lo stato del servizio. |
 
 ## Elenco delle query
 
@@ -72,7 +84,7 @@ Variabili di testo facoltative nelle impostazioni del Worker
 /add Bug urgenti https://dev.azure.com/contoso/Backend/_queries/query/11111111-2222-4333-8444-555555555555
 ```
 
-Il bot verifica su Azure l’accesso e il formato a elenco semplice, poi salva la query e conferma l’aggiunta. I ticket già presenti non generano avvisi. D1 conserva organizzazione, progetto, GUID e alias anche dopo un riavvio.
+Per ogni nuova query aggiunta con `/add` il bot esegue **una sola verifica**. Se fallisce, controlla il link, i permessi e il formato a elenco semplice, poi ripeti il comando. Se riesce, il bot salva la query e conferma quanti ticket sono già presenti senza segnalarli come nuovi. D1 conserva organizzazione, progetto, GUID e alias anche dopo un riavvio.
 
 Il bot elabora fino a quattro comandi `/add` o `/remove` al minuto. Quelli in più restano in attesa.
 
