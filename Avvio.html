@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Nuovi ticket su Telegram · Guida all’avvio</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#142937;--body:#304a59;--teal:#08685f;--line:#d5e0e0;--blue:#105a93;--wash:#edf5f4}
+body{margin:0;color:var(--body);background:#f4f7f6;font:16px/1.57 system-ui,"Segoe UI",sans-serif}
+main{width:min(870px,92%);margin:0 auto 60px}
+header{padding:42px 12px 28px}
+.brand{font-size:.77rem;letter-spacing:.13em;text-transform:uppercase;font-weight:730;color:var(--teal);display:flex;align-items:center;gap:11px}
+.brand svg{height:30px;width:30px;color:white;background:var(--teal);border-radius:9px;padding:5px}
+h1,h2,h3,strong{color:var(--ink)}
+h1{font-size:clamp(2rem,5vw,3rem);line-height:1.12;letter-spacing:-.043em;margin:19px 0 12px}
+h2{font-size:1.34rem;line-height:1.3;letter-spacing:-.028em;margin:0 0 14px}
+h3{font-size:1rem;margin:20px 0 7px}
+header p{max-width:680px;margin:0;font-size:1.08rem}
+p{margin:8px 0}
+a{color:var(--blue);text-decoration-thickness:1px;text-underline-offset:3px;font-weight:600}
+a:hover{text-decoration-thickness:2px}
+code,.mono,textarea{font: .9rem/1.55 ui-monospace,Consolas,monospace}
+code{color:#143d4c;background:#eef3f6;border-radius:4px;padding:2px 5px;overflow-wrap:anywhere}
+article{border-radius:17px;border:1px solid var(--line);background:#fff;box-shadow:0 5px 16px #163c4510}
+section{padding:30px 38px 30px 84px;position:relative}
+section+section{border-top:1px solid var(--line)}
+.num{position:absolute;left:30px;top:27px;font-size:.95rem;background:var(--wash);color:var(--teal);border-radius:50%;display:grid;place-items:center;width:34px;height:34px;letter-spacing:0}
+section>:last-child{margin-bottom:0}
+.note{background:var(--wash);color:#254d4d;padding:11px 15px;border-radius:8px;font-size:.92rem;margin:16px 0}
+.note strong{color:#114c48}
+.small,summary{font-size:.9rem}
+summary{cursor:pointer;color:var(--blue);padding:4px 0;font-weight:600}
+button,input,textarea{border-radius:8px}
+button,input{font:inherit}
+input,textarea{display:block;width:100%;padding:10px 12px;background:white;border:1px solid #afc0c5;color:var(--ink)}
+input{font-size:1rem;margin-top:5px;font-weight:400}
+input::placeholder{color:#657984}
+textarea{background:#f6f9fa;resize:vertical;min-height:44px}
+button{background:var(--teal);font-size:.91rem;font-weight:650;border:1px solid transparent;padding:9px 14px;cursor:pointer;color:#fff;min-height:42px}
+button:hover{background:#07564f}
+button:disabled{opacity:.55;cursor:default}
+.alt{background:white;color:var(--teal);border-color:#a1c6c1}
+.alt:hover{background:var(--wash)}
+:focus-visible{outline:3px solid #3884d2;outline-offset:3px}
+.row{display:grid;grid-template-columns:1fr 2.2fr 44px;align-items:end;gap:10px;margin:14px 0}
+label{font-weight:600;color:var(--ink);font-size:.9rem;min-width:0}
+.remove{padding:0 6px;font-size:1.35rem;height:46px;color:#7a2c2d;background:white;border-color:#e4cccc}
+.remove:hover{background:#fff4f4}
+.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:13px 0}
+.actions .field{flex:1 1 270px;min-width:0}
+.actions details{flex:1 1 auto}
+input[readonly]{background:#f6f9fa;margin:0}
+label+input{margin-top:5px}
+#query-status{margin:8px 0 0;font-size:.91rem;color:var(--teal)}
+#query-status.error{color:#992728}
+#copy-status{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;box-shadow:0 3px 14px #143d4c30;border-radius:9px;padding:11px 18px;font-size:.95rem;width:max-content;max-width:90%}
+#copy-status:empty{display:none}
+#source{white-space:pre;overflow:auto}
+ul{padding-left:22px;margin:8px 0}
+li+li{margin-top:6px}
+footer{padding:16px 10px 0;font-size:.88rem}
+@media(max-width:670px){
+header{padding:26px 4px 20px}
+section{padding:22px 18px}
+h2{display:flex;gap:10px;align-items:center;font-size:1.19rem}
+.num{position:static;flex-shrink:0}
+.row{grid-template-columns:1fr 44px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.row label:nth-child(2){grid-column:1/-1;grid-row:2}
+.remove{grid-area:1/2}
+.actions .field{flex-basis:100%}
+.mono{font-size:.8rem}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9 21 3l-5 18-5-7-8-5Z M11 14 21 3"/></svg>Azure Boards · Guida all’avvio</div>
+<h1>Nuovi ticket su Telegram</h1>
+<p>Cloudflare controllerà le tue query ogni 30 minuti, anche a PC spento. Se ci sono nuovi ingressi, riceverai un unico riepilogo su Telegram.</p>
+</header>
+<noscript><p>Apri il file in un browser con JavaScript attivo per generare la configurazione.</p></noscript>
+<article>
+<section>
+<h2><span class="num">1</span>Prepara il bot e il token di lettura</h2>
+<p>Se lavori con dati aziendali, verifica prima di poter usare Cloudflare e Telegram. Cloudflare elaborerà gli ID dei ticket. Il bot invierà solo gli alias delle query e gli ID dei nuovi ingressi, senza titoli o link.</p>
+<ul>
+<li>Su Telegram apri <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a>, invia <code>/newbot</code> e segui le istruzioni. Crea un bot dedicato e conserva il suo token.</li>
+<li>Su <a href="https://dev.azure.com/" target="_blank" rel="noopener noreferrer">Azure DevOps</a> apri <strong>User settings → Personal access tokens → New Token</strong>. Scegli una sola organizzazione, imposta la scadenza e abilita soltanto <strong>Work Items → Read</strong>.</li>
+</ul>
+<p class="note"><strong>Inserisci i due token solo nei Secret di Cloudflare al punto 3.</strong> Questa guida funziona offline e non salva i dati. Non incollare i token nella guida, nel codice o in chat. Il PAT può leggere anche altri ticket a cui hai accesso nell’organizzazione.</p>
+</section>
+<section>
+<h2><span class="num">2</span>Crea il Worker e collega la memoria</h2>
+<p>Nel <a href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer">pannello Cloudflare</a> scegli <strong>Workers &amp; Pages → Create application → Start with Hello World!</strong> Assegna un nome e premi <strong>Deploy</strong>.</p>
+<p>In <strong>Domains</strong> disattiva <code>workers.dev</code> e <strong>Preview URLs</strong>. Lascia <strong>Workers Traces</strong> disattivato per evitare di registrare l’URL con il token Telegram.</p>
+<p>In <strong>Edit code</strong> sostituisci tutto il contenuto dell’editor con il codice qui sotto e premi <strong>Deploy</strong>.</p>
+<div class="actions"><button type="button" data-copy="source">Copia codice Worker</button><details><summary>Mostra il codice</summary><textarea id="source" aria-label="Codice Worker" readonly spellcheck="false" rows="8"></textarea></details></div>
+<p>In <strong>Workers KV</strong> crea un namespace dedicato. Riapri il Worker, vai a <strong>Settings → Bindings → Add → KV Namespace</strong>, seleziona il namespace e usa <code>STATE</code> come nome del collegamento. Salva.</p>
+</section>
+<section>
+<h2><span class="num">3</span>Configura i quattro Secret</h2>
+<p>Nel Worker apri <strong>Settings → Variables and Secrets → Add</strong>. Scegli il tipo <strong>Secret</strong> per ogni valore. Rispetta le maiuscole dei nomi.</p>
+<ul>
+<li><code>AZURE_PAT</code> è il token di lettura di Azure DevOps.</li>
+<li><code>TELEGRAM_TOKEN</code> è il token del bot creato con BotFather.</li>
+</ul>
+<h3><code>QUERIES</code> · Elenco delle query</h3>
+<p>Apri una query salvata di tipo <strong>elenco semplice</strong> in Boards → Queries e copia l’indirizzo dalla barra del browser. Scegli un alias riconoscibile e privo di dati riservati. Ripeti per ogni query della stessa organizzazione.</p>
+<details><summary>Quale indirizzo serve?</summary>
+<p class="small">L’indirizzo deve avere questa forma, con l’ID completo al posto di <code>GUID</code>.</p>
+<code>https://dev.azure.com/organizzazione/progetto/_queries/query/GUID</code></details>
+<template id="row-template"><div class="row">
+<label>Alias<input class="alias" placeholder="Da valutare" autocomplete="off" spellcheck="false"></label>
+<label>URL della query<input class="url" type="url" placeholder="https://dev.azure.com/…" autocomplete="off" spellcheck="false"></label>
+<button type="button" class="remove" aria-label="Rimuovi query" title="Rimuovi query">×</button></div></template>
+<div id="rows"></div>
+<div class="actions"><button class="alt" type="button" id="add">+ Aggiungi query</button><button type="button" id="copy-queries" data-copy="secret" disabled>Copia QUERIES</button></div>
+<p id="query-status" role="status"></p>
+<details><summary>Mostra il valore da inserire in Cloudflare</summary><textarea id="secret" aria-label="Valore di QUERIES" readonly spellcheck="false" rows="4"></textarea></details>
+<h3><code>PAIR_CODE</code> · Codice di abbinamento</h3>
+<p>Inserisci questo codice casuale come quarto Secret. Salva i valori con <strong>Deploy</strong>.</p>
+<div class="actions"><input class="mono field" type="text" readonly id="pair" aria-label="Codice di abbinamento"><button type="button" data-copy="pair">Copia PAIR_CODE</button></div>
+<p class="note"><strong>Tieni aperta questa pagina finché non hai inviato il comando del punto 4.</strong> Ricaricandola otterrai un codice diverso e perderai l’elenco inserito. Se la ricarichi prima di inviare il comando, aggiorna anche PAIR_CODE su Cloudflare.</p>
+</section>
+<section>
+<h2><span class="num">4</span>Abbina la chat e programma i controlli</h2>
+<p>Apri la <strong>chat privata con il bot appena creato</strong>. Invia il comando completo qui sotto, prima di attivare il controllo. Il bot rimarrà silenzioso.</p>
+<div class="actions"><input class="mono field" type="text" readonly id="command" aria-label="Comando da inviare al tuo bot"><button type="button" data-copy="command">Copia comando</button></div>
+<p>Subito dopo apri <strong>Settings → Triggers → Cron Triggers</strong> nel Worker. Aggiungi un trigger con questa espressione e salva. Il primo controllo deve avvenire entro 24 ore dall’invio del comando.</p>
+<div class="actions"><input class="mono field" type="text" readonly id="cron" aria-label="Espressione cron" value="0,30 * * * *"><button type="button" data-copy="cron">Copia cron</button></div>
+<p>I controlli partono al minuto 00 e 30 di ogni ora. L’attivazione del trigger può richiedere fino a 15 minuti.</p>
+</section>
+<section>
+<h2><span class="num">5</span>Verifica il primo controllo</h2>
+<p>Verifica che il controllo risulti riuscito in <strong>Trigger Events → View events</strong>. Nel namespace di <strong>Workers KV</strong> vedrai le chiavi <code>telegram-chat</code> e <code>snapshots</code>. A quel punto rimuovi il Secret <code>PAIR_CODE</code> dal Worker e salva con <strong>Deploy</strong>.</p>
+<p class="note"><strong>Il primo controllo registra i ticket già presenti senza avvisarti.</strong> Dal controllo successivo il bot segnala solo gli ID entrati in ciascuna query. Un ticket uscito e poi rientrato conta come un nuovo ingresso. I passaggi avvenuti interamente tra due controlli non sono visibili.</p>
+<details><summary>Se le chiavi non compaiono</summary>
+<p>Controlla l’esito in <strong>Trigger Events → View events</strong>. Verifica il nome <code>STATE</code>, i quattro Secret, il tipo di query e l’accesso del PAT. Se mancano i dati di abbinamento, invia di nuovo il comando corretto nella chat privata del bot.</p>
+</details>
+<details><summary>Come modificare le query o fermare il controllo</summary>
+<p>Per cambiare elenco, torna al punto 3 e rigenera <code>QUERIES</code> includendo tutte le query che vuoi mantenere. Aggiorna solo quel Secret. La prima lettura di ogni nuova query è silenziosa. Cambiare l’alias non azzera lo storico.</p>
+<p>Per sospendere il controllo rimuovi il Cron Trigger. Per dismetterlo revoca il PAT e il token Telegram, poi elimina il Worker e il namespace dedicato.</p>
+</details>
+<details><summary>Limiti e riservatezza</summary>
+<p>Il watcher legge gli ID tramite <a href="https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/wiql/query-by-id?view=azure-devops-rest-7.1" target="_blank" rel="noopener noreferrer">Azure DevOps REST</a>. Sono supportate query salvate a elenco semplice, eseguibili via API. Il piano Free è indicato per query leggere. Verifica i <a href="https://developers.cloudflare.com/workers/platform/limits/" target="_blank" rel="noopener noreferrer">limiti di Cloudflare</a> se attivi molte query o hai elenchi molto grandi.</p>
+<p>Cloudflare conserva l’ID della chat e gli ID correnti per query. Telegram riceve gli alias e i numeri dei ticket. Per un elenco molto lungo il messaggio mostra il totale e i primi ID seguiti da “…” per rispettare il <a href="https://core.telegram.org/bots/api#sendmessage" target="_blank" rel="noopener noreferrer">limite di Telegram</a>.</p>
+<p>Un errore di Azure lascia intatto l’ultimo elenco valido della query. Se Telegram non conferma l’invio, il watcher riprova al controllo successivo per i ticket ancora presenti. Se la conferma o il salvataggio vanno persi, potresti ricevere un duplicato. Gli errori sono visibili su Cloudflare e non generano messaggi in chat.</p>
+</details>
+</section>
+</article>
+<footer>Ricorda di sostituire <code>AZURE_PAT</code> nei Secret di Cloudflare prima della sua scadenza.</footer>
+</main>
+<div role="status" id="copy-status"></div>
+<script id="config">
+'use strict';
+function makeSecret(items) {
+  if (items.length < 1 || items.length > 40) throw new Error('Inserisci da 1 a 40 query.');
+  let org;
+  const aliases = new Set(), ids = new Set();
+  const json = JSON.stringify(items.map((item, index) => {
+    const fail = text => {throw new Error('Query ' + (index + 1) + ' · ' + text)};
+    const alias = item.alias.trim();
+    if (!/^[\p{L}0-9 _-]{1,32}$/u.test(alias)) fail('Usa un alias di 1–32 lettere, cifre, spazi, trattini o underscore.');
+    if (aliases.has(alias.toLowerCase())) fail('Scegli un alias diverso.');
+    const match = /^https:\/\/dev\.azure\.com\/([^/?#\\]+)\/([^/?#\\]+)\/_queries\/query\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/?(?:[?#].*)?$/i.exec(item.url.trim());
+    if (!match) fail('Controlla l’indirizzo della query salvata su dev.azure.com.');
+    function segment(raw) {
+      let value;
+      try { value = decodeURIComponent(raw) }
+      catch { fail('L’indirizzo contiene una codifica non valida.') }
+      if (!value || value.trim() !== value || value === '.' || value === '..' || /[\/\\\x00-\x1f\x7f]/.test(value)) fail('Controlla l’organizzazione e il progetto.');
+      return value;
+    }
+    const organization = segment(match[1]), project = segment(match[2]), id = match[3].toLowerCase();
+    if (org && organization.toLowerCase() !== org) fail('Usa la stessa organizzazione per tutte le query.');
+    org = organization.toLowerCase();
+    if (ids.has(id)) fail('Questa query è già presente.');
+    ids.add(id);
+    aliases.add(alias.toLowerCase());
+    return {alias, organization, project, id};
+  }));
+  if (new TextEncoder().encode(json).length > 5 * 1024) {
+    throw new Error('QUERIES supera i 5 KB per Secret. Accorcia gli alias o riduci il numero di query.');
+  }
+  return json;
+}
+
+function pairCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
+}
+
+function sourceText(encoded) {
+  return new TextDecoder().decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)));
+}
+</script>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const rows = byId('rows');
+function updateQueries() {
+  const list = Array.from(rows.children, row => ({
+    alias:row.querySelector('.alias').value, url:row.querySelector('.url').value
+  }));
+  const status = byId('query-status');
+  const field = byId('secret');
+  field.value = '';
+  status.className = '';
+  byId('add').disabled = list.length >= 40;
+  for (const [i,row] of Array.from(rows.children).entries()) {
+    const button = row.querySelector('.remove');
+    button.disabled = list.length === 1;
+    button.setAttribute('aria-label','Rimuovi query ' + (i+1));
+  }
+  if (list.length === 1 && !list[0].alias && !list[0].url) {
+    status.textContent = 'Completa la prima riga per generare il valore di QUERIES.';
+  } else {
+    try {
+      field.value = makeSecret(list);
+      status.textContent = list.length + ' query in elenco. Copia QUERIES e incollalo nel Secret omonimo.';
+    } catch (error) {
+      status.className = 'error';
+      status.textContent = error.message;
+    }
+  }
+  byId('copy-queries').disabled = !field.value;
+}
+function addRow(focus) {
+  const row = byId('row-template').content.firstElementChild.cloneNode(true);
+  row.querySelector('.remove').addEventListener('click', () => {
+    row.remove();
+    updateQueries();
+  });
+  rows.append(row);
+  if (focus) row.querySelector('.alias').focus();
+  updateQueries();
+}
+rows.addEventListener('input',updateQueries);
+byId('add').addEventListener('click',()=>addRow(true));
+addRow(false);
+const pairing = pairCode();
+byId('pair').value = pairing;
+byId('command').value = '/start ' + pairing;
+let timer;
+for (const button of document.querySelectorAll('[data-copy]')) {
+  button.addEventListener('click',async () => {
+    const field = byId(button.dataset.copy);
+    const status = byId('copy-status');
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(field.value);
+      status.textContent = 'Copiato negli appunti';
+    } catch {
+      const details = field.closest('details');
+      if (details) details.open = true;
+      field.focus();
+      field.select();
+      status.textContent = 'Valore selezionato. Usa il comando Copia del browser.';
+    }
+    timer = setTimeout(()=>{status.textContent = ''},3500);
+  });
+}
+byId('source').value = sourceText('Ly8gQ2xvdWRmbGFyZSBXb3JrZXIgcGVyIEF6dXJlIEJvYXJkcy4gU29sbyB0cmlnZ2VyIHBpYW5pZmljYXRvLCBuZXNzdW4gYWNjZXNzbyBIVFRQLgovLyBLVjogU1RBVEUuIFNlY3JldHM6IFFVRVJJRVMsIEFaVVJFX1BBVCwgVEVMRUdSQU1fVE9LRU4sIFBBSVJfQ09ERSAocHJpbWEgYXR0aXZhemlvbmUpLgoKY29uc3QgZ3VpZCA9IC9eWzAtOWEtZl17OH0tKD86WzAtOWEtZl17NH0tKXszfVswLTlhLWZdezEyfSQvaTsKY29uc3QgdmFsaWRJZCA9IG4gPT4gTnVtYmVyLmlzU2FmZUludGVnZXIobikgJiYgbiA+IDA7CmNvbnN0IHNlZ21lbnQgPSBzID0+IHR5cGVvZiBzID09PSAnc3RyaW5nJyAmJiBzLmxlbmd0aCA+IDAgJiYgcy5sZW5ndGggPD0gMjU2ICYmCiAgcy50cmltKCkgPT09IHMgJiYgcyAhPT0gJy4nICYmIHMgIT09ICcuLicgJiYgIS9bXFwvXHgwMC1ceDFmXHg3Zl0vLnRlc3Qocyk7CgpmdW5jdGlvbiBjb25maWd1cmF0aW9uKGVudikgewogIGlmICghZW52LlNUQVRFIHx8ICFlbnYuQVpVUkVfUEFUPy50cmltKCkgfHwgIS9eXGQrOlthLXpBLVowLTlfLV0rJC8udGVzdChlbnYuVEVMRUdSQU1fVE9LRU4gPz8gJycpKSB7CiAgICB0aHJvdyBuZXcgRXJyb3IoJ1ZlcmlmaWNhIFNUQVRFLCBBWlVSRV9QQVQgZSBURUxFR1JBTV9UT0tFTi4nKTsKICB9CiAgbGV0IHF1ZXJpZXM7CiAgdHJ5IHsgcXVlcmllcyA9IEpTT04ucGFyc2UoZW52LlFVRVJJRVMpOyB9IGNhdGNoIHsgLyogRXJyb3JlIGdlbmVyaWNvIHNlbnphIGRhdGkgcHJpdmF0aS4gKi8gfQogIGlmICghQXJyYXkuaXNBcnJheShxdWVyaWVzKSB8fCAhcXVlcmllcy5sZW5ndGggfHwgcXVlcmllcy5sZW5ndGggPiA0MCkgewogICAgdGhyb3cgbmV3IEVycm9yKCdRVUVSSUVTIGRldmUgY29udGVuZXJlIGRhIDEgYSA0MCBxdWVyeSBpbiBmb3JtYXRvIEpTT04uJyk7CiAgfQogIGNvbnN0IGlkcyA9IG5ldyBTZXQoKSwgYWxpYXNlcyA9IG5ldyBTZXQoKTsKICBmb3IgKGNvbnN0IFtpLCBxXSBvZiBxdWVyaWVzLmVudHJpZXMoKSkgewogICAgaWYgKCFzZWdtZW50KHE/Lm9yZ2FuaXphdGlvbikgfHwgIXNlZ21lbnQocS5wcm9qZWN0KSB8fAogICAgICAgIHEub3JnYW5pemF0aW9uLnRvTG93ZXJDYXNlKCkgIT09IHF1ZXJpZXNbMF0ub3JnYW5pemF0aW9uLnRvTG93ZXJDYXNlKCkgfHwKICAgICAgICB0eXBlb2YgcS5hbGlhcyAhPT0gJ3N0cmluZycgfHwgIS9eW1xwe0x9XHB7Tn0gXy1dezEsMzJ9JC91LnRlc3QocS5hbGlhcykgfHwKICAgICAgICAhcS5hbGlhcy50cmltKCkgfHwgdHlwZW9mIHEuaWQgIT09ICdzdHJpbmcnIHx8ICFndWlkLnRlc3QocS5pZCkgfHwKICAgICAgICBpZHMuaGFzKHEuaWQudG9Mb3dlckNhc2UoKSkgfHwgYWxpYXNlcy5oYXMocS5hbGlhcy50cmltKCkudG9Mb3dlckNhc2UoKSkpIHsKICAgICAgdGhyb3cgbmV3IEVycm9yKCdRVUVSSUVTIGNvbnRpZW5lIHVuYSB2b2NlIG5vbiB2YWxpZGEgbyBkdXBsaWNhdGEgaW4gcG9zaXppb25lICcgKyAoaSArIDEpKTsKICAgIH0KICAgIHEuaWQgPSBxLmlkLnRvTG93ZXJDYXNlKCk7CiAgICBxLmFsaWFzID0gcS5hbGlhcy50cmltKCk7CiAgICBpZHMuYWRkKHEuaWQpOwogICAgYWxpYXNlcy5hZGQocS5hbGlhcy50b0xvd2VyQ2FzZSgpKTsKICB9CiAgcmV0dXJuIHF1ZXJpZXM7Cn0KCi8vIE5vbiBwcm9wYWdhcmUgbWFpIGVycm9yaSBkaSByZXRlIGdyZXp6aS4gTCdVUkwgZGkgVGVsZWdyYW0gY29udGllbmUgaWwgdG9rZW4uCmFzeW5jIGZ1bmN0aW9uIHJlcXVlc3Qoc2VydmljZSwgdXJsLCBpbml0KSB7CiAgbGV0IHJlc3BvbnNlOwogIHRyeSB7CiAgICAvLyBOb24gaW5vbHRyYXJlIGxlIGNyZWRlbnppYWxpIGEgdW4gVVJMIGRpIHJlaW5kaXJpenphbWVudG8uIEFuY2hlIGkgM3h4IGZhbGxpc2Nvbm8gc290dG8uCiAgICByZXNwb25zZSA9IGF3YWl0IGZldGNoKHVybCwgeyAuLi5pbml0LCByZWRpcmVjdDogJ21hbnVhbCcsIHNpZ25hbDogQWJvcnRTaWduYWwudGltZW91dCgxNTAwMCkgfSk7CiAgfSBjYXRjaCB7CiAgICB0aHJvdyBuZXcgRXJyb3Ioc2VydmljZSArICcgbm9uIHJhZ2dpdW5naWJpbGUgbyByaWNoaWVzdGEgc2NhZHV0YS4nKTsKICB9CiAgaWYgKCFyZXNwb25zZS5vaykgewogICAgdGhyb3cgbmV3IEVycm9yKHNlcnZpY2UgKyAnIEhUVFAgJyArIHJlc3BvbnNlLnN0YXR1cyk7CiAgfQogIHRyeSB7IHJldHVybiBhd2FpdCByZXNwb25zZS5qc29uKCk7IH0gY2F0Y2ggewogICAgdGhyb3cgbmV3IEVycm9yKHNlcnZpY2UgKyAnIGhhIHJlc3RpdHVpdG8gdW5hIHJpc3Bvc3RhIG5vbiB2YWxpZGEuJyk7CiAgfQp9Cgphc3luYyBmdW5jdGlvbiB0ZWxlZ3JhbShlbnYsIG1ldGhvZCwgYm9keSkgewogIGNvbnN0IHJlc3VsdCA9IGF3YWl0IHJlcXVlc3QoJ1RlbGVncmFtJywgJ2h0dHBzOi8vYXBpLnRlbGVncmFtLm9yZy9ib3QnICsgZW52LlRFTEVHUkFNX1RPS0VOICsgJy8nICsgbWV0aG9kLCB7CiAgICBtZXRob2Q6ICdQT1NUJywKICAgIGhlYWRlcnM6IHsgJ0NvbnRlbnQtVHlwZSc6ICdhcHBsaWNhdGlvbi9qc29uJyB9LAogICAgYm9keTogSlNPTi5zdHJpbmdpZnkoYm9keSkKICB9KTsKICBpZiAocmVzdWx0Py5vayAhPT0gdHJ1ZSkgdGhyb3cgbmV3IEVycm9yKCdUZWxlZ3JhbSBoYSByaWZpdXRhdG8gbGEgcmljaGllc3RhLicpOwogIHJldHVybiByZXN1bHQucmVzdWx0Owp9Cgphc3luYyBmdW5jdGlvbiBwcml2YXRlQ2hhdChlbnYpIHsKICBjb25zdCBzYXZlZCA9IGF3YWl0IGVudi5TVEFURS5nZXQoJ3RlbGVncmFtLWNoYXQnKTsKICBpZiAoc2F2ZWQgIT09IG51bGwpIHsKICAgIGlmICghdmFsaWRJZChOdW1iZXIoc2F2ZWQpKSkgdGhyb3cgbmV3IEVycm9yKCdJRCBkZWxsYSBjaGF0IHNhbHZhdGEgbm9uIHZhbGlkby4nKTsKICAgIHJldHVybiBOdW1iZXIoc2F2ZWQpOwogIH0KICBpZiAoIS9eW2EtZjAtOV17MzJ9JC8udGVzdChlbnYuUEFJUl9DT0RFID8/ICcnKSkgewogICAgdGhyb3cgbmV3IEVycm9yKCdNYW5jYSB1biBQQUlSX0NPREUgdmFsaWRvIHBlciBpbCBwcmltbyBhYmJpbmFtZW50by4nKTsKICB9CiAgY29uc3QgdXBkYXRlcyA9IGF3YWl0IHRlbGVncmFtKGVudiwgJ2dldFVwZGF0ZXMnLCB7IGFsbG93ZWRfdXBkYXRlczogWydtZXNzYWdlJ10sIGxpbWl0OiAxMDAgfSk7CiAgY29uc3QgbWF0Y2hlcyA9IG5ldyBTZXQoKTsKICBmb3IgKGNvbnN0IHsgbWVzc2FnZSB9IG9mIHVwZGF0ZXMpIHsKICAgIGlmIChtZXNzYWdlPy5jaGF0Py50eXBlID09PSAncHJpdmF0ZScgJiYgdmFsaWRJZChtZXNzYWdlLmNoYXQuaWQpICYmCiAgICAgICAgbWVzc2FnZS5mcm9tPy5pZCA9PT0gbWVzc2FnZS5jaGF0LmlkICYmIG1lc3NhZ2UudGV4dCA9PT0gJy9zdGFydCAnICsgZW52LlBBSVJfQ09ERSkgewogICAgICBtYXRjaGVzLmFkZChtZXNzYWdlLmNoYXQuaWQpOwogICAgfQogIH0KICBpZiAobWF0Y2hlcy5zaXplICE9PSAxKSB0aHJvdyBuZXcgRXJyb3IoJ0FiYmluYW1lbnRvIG5vbiB0cm92YXRvIG8gYW1iaWd1by4gVmVyaWZpY2EgaWwgY29tYW5kbyBwcml2YXRvIC9zdGFydC4nKTsKICBjb25zdCBbY2hhdF0gPSBtYXRjaGVzOwogIGF3YWl0IGVudi5TVEFURS5wdXQoJ3RlbGVncmFtLWNoYXQnLCBTdHJpbmcoY2hhdCkpOwogIHJldHVybiBjaGF0Owp9Cgphc3luYyBmdW5jdGlvbiByZWFkSWRzKGVudiwgcSkgewogIGNvbnN0IHVybCA9ICdodHRwczovL2Rldi5henVyZS5jb20vJyArIGVuY29kZVVSSUNvbXBvbmVudChxLm9yZ2FuaXphdGlvbikgKyAnLycgKwogICAgZW5jb2RlVVJJQ29tcG9uZW50KHEucHJvamVjdCkgKyAnL19hcGlzL3dpdC93aXFsLycgKyBxLmlkICsgJz9hcGktdmVyc2lvbj03LjEnOwogIGNvbnN0IHJlc3VsdCA9IGF3YWl0IHJlcXVlc3QoJ0F6dXJlIERldk9wcycsIHVybCwgewogICAgaGVhZGVyczogeyBBdXRob3JpemF0aW9uOiAnQmFzaWMgJyArIGJ0b2EoJzonICsgZW52LkFaVVJFX1BBVC50cmltKCkpLCBBY2NlcHQ6ICdhcHBsaWNhdGlvbi9qc29uJyB9CiAgfSk7CiAgaWYgKHJlc3VsdD8ucXVlcnlUeXBlICE9PSAnZmxhdCcgfHwgIUFycmF5LmlzQXJyYXkocmVzdWx0LndvcmtJdGVtcykgfHwKICAgICAgcmVzdWx0LndvcmtJdGVtcy5zb21lKGl0ZW0gPT4gIXZhbGlkSWQoaXRlbT8uaWQpKSkgewogICAgdGhyb3cgbmV3IEVycm9yKCdWZXJpZmljYSBjaGUgbGEgcXVlcnkgcmVzdGl0dWlzY2EgdW4gZWxlbmNvIHNlbXBsaWNlIGRpIHRpY2tldC4nKTsKICB9CiAgcmV0dXJuIFsuLi5uZXcgU2V0KHJlc3VsdC53b3JrSXRlbXMubWFwKGl0ZW0gPT4gaXRlbS5pZCkpXTsKfQoKZnVuY3Rpb24gc3VtbWFyeShncm91cHMpIHsKICBjb25zdCBoZWFkaW5nID0gJ/CfjqsgTnVvdmkgaW5ncmVzc2knOwogIC8vIFJpc2VydmlhbW8gc3BhemlvIGEgY2lhc2N1bmEgcXVlcnkgYW5jaGUgcXVhbmRvIGFycml2YW5vIG1vbHRpIHRpY2tldCBpbnNpZW1lLgogIGNvbnN0IGJ1ZGdldCA9IE1hdGguZmxvb3IoKDQwOTYgLSBoZWFkaW5nLmxlbmd0aCkgLyBncm91cHMubGVuZ3RoKSAtIDI7CiAgY29uc3QgYmxvY2tzID0gZ3JvdXBzLm1hcCgoeyBhbGlhcywgaWRzIH0pID0+IHsKICAgIGxldCB0ZXh0ID0gYWxpYXMgKyAnICgnICsgaWRzLmxlbmd0aCArICcpXG4nOwogICAgZm9yIChsZXQgaSA9IDA7IGkgPCBpZHMubGVuZ3RoOyBpKyspIHsKICAgICAgY29uc3QgcGllY2UgPSAoaSA/ICcgICcgOiAnJykgKyAnIycgKyBpZHNbaV07CiAgICAgIGlmICh0ZXh0Lmxlbmd0aCArIHBpZWNlLmxlbmd0aCArIDIgPiBidWRnZXQpIHJldHVybiB0ZXh0ICsgJyDigKYnOwogICAgICB0ZXh0ICs9IHBpZWNlOwogICAgfQogICAgcmV0dXJuIHRleHQ7CiAgfSk7CiAgcmV0dXJuIFtoZWFkaW5nLCAuLi5ibG9ja3NdLmpvaW4oJ1xuXG4nKTsKfQoKYXN5bmMgZnVuY3Rpb24gY2hlY2soZW52KSB7CiAgY29uc3QgcXVlcmllcyA9IGNvbmZpZ3VyYXRpb24oZW52KTsKICBjb25zdCBjaGF0ID0gYXdhaXQgcHJpdmF0ZUNoYXQoZW52KTsKICBjb25zdCBwcmV2aW91cyA9IGF3YWl0IGVudi5TVEFURS5nZXQoJ3NuYXBzaG90cycsICdqc29uJykgPz8ge307CiAgY29uc3QgbmV4dCA9IHt9LCBncm91cHMgPSBbXSwgZmFpbHVyZXMgPSBbXTsKICBsZXQgY2hhbmdlZCA9IGZhbHNlOwogIGZvciAoY29uc3QgW2ksIHFdIG9mIHF1ZXJpZXMuZW50cmllcygpKSB7CiAgICBjb25zdCBiZWZvcmUgPSBwcmV2aW91c1txLmlkXTsKICAgIGlmIChiZWZvcmUgIT09IHVuZGVmaW5lZCkgbmV4dFtxLmlkXSA9IGJlZm9yZTsKICAgIGxldCBpZHM7CiAgICB0cnkgeyBpZHMgPSBhd2FpdCByZWFkSWRzKGVudiwgcSk7IH0gY2F0Y2ggKGVycm9yKSB7CiAgICAgIGZhaWx1cmVzLnB1c2goJ1F1ZXJ5ICcgKyAoaSArIDEpICsgJyDigJQgJyArIGVycm9yLm1lc3NhZ2UpOwogICAgICBjb250aW51ZTsgLy8gVW5hIGxldHR1cmEgZmFsbGl0YSBub24gZXF1aXZhbGUgYSB6ZXJvIHJpc3VsdGF0aS4KICAgIH0KICAgIGlmIChiZWZvcmUgPT09IHVuZGVmaW5lZCkgewogICAgICBuZXh0W3EuaWRdID0gaWRzOyAvLyBQcmltYSBsZXR0dXJhIHZhbGlkYSBkZWxsYSBzaW5nb2xhIHF1ZXJ5LCBhbmNoZSBzZSB2dW90YS4KICAgICAgY2hhbmdlZCA9IHRydWU7CiAgICAgIGNvbnRpbnVlOwogICAgfQogICAgY29uc3Qga25vd24gPSBuZXcgU2V0KGJlZm9yZSk7CiAgICBjb25zdCBhZGRlZCA9IGlkcy5maWx0ZXIoaWQgPT4gIWtub3duLmhhcyhpZCkpOwogICAgaWYgKGFkZGVkLmxlbmd0aCB8fCBiZWZvcmUubGVuZ3RoICE9PSBpZHMubGVuZ3RoKSB7CiAgICAgIGNoYW5nZWQgPSB0cnVlOwogICAgICBuZXh0W3EuaWRdID0gaWRzOwogICAgfQogICAgaWYgKGFkZGVkLmxlbmd0aCkgZ3JvdXBzLnB1c2goeyBhbGlhczogcS5hbGlhcywgaWRzOiBhZGRlZCB9KTsKICB9CgogIGlmIChncm91cHMubGVuZ3RoKSB7CiAgICBhd2FpdCB0ZWxlZ3JhbShlbnYsICdzZW5kTWVzc2FnZScsIHsKICAgICAgY2hhdF9pZDogY2hhdCwgdGV4dDogc3VtbWFyeShncm91cHMpLCBwcm90ZWN0X2NvbnRlbnQ6IHRydWUsCiAgICAgIGxpbmtfcHJldmlld19vcHRpb25zOiB7IGlzX2Rpc2FibGVkOiB0cnVlIH0KICAgIH0pOwogIH0KICAvLyBTb2xvIGRvcG8gbGEgY29uZmVybWEgZGkgVGVsZWdyYW0uIFNlIGZhbGxpc2NlLCBpbCBjb25mcm9udG8gc2Fyw6AgcmlwZXR1dG8uCiAgaWYgKGNoYW5nZWQgfHwgT2JqZWN0LmtleXMocHJldmlvdXMpLmxlbmd0aCAhPT0gT2JqZWN0LmtleXMobmV4dCkubGVuZ3RoKSB7CiAgICBhd2FpdCBlbnYuU1RBVEUucHV0KCdzbmFwc2hvdHMnLCBKU09OLnN0cmluZ2lmeShuZXh0KSk7CiAgfQogIGlmIChmYWlsdXJlcy5sZW5ndGgpIHRocm93IG5ldyBFcnJvcihmYWlsdXJlcy5qb2luKCcgfCAnKSk7Cn0KCmV4cG9ydCBkZWZhdWx0IHsKICBhc3luYyBzY2hlZHVsZWQoX2V2ZW50LCBlbnYpIHsKICAgIGF3YWl0IGNoZWNrKGVudik7CiAgfQp9Owo=');
+</script>
+</body>
+</html>
