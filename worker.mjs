@@ -479,6 +479,7 @@ async function tick(env, config, time, state, save) {
   const forced = requests.includes('/check');
   const full = forced || state.slot === undefined || slot > state.slot;
   const due = full || Object.values(state.issues).some(issue => retryDue(issue, time));
+  /** @type {{payload: Awaited<ReturnType<typeof digest>>, alert?: boolean, reported?: Record<string, boolean>}[]} */
   const packets = [];
   // Ogni blocco entra in un messaggio. Aggiungerlo in coda conserva gli offset dei link.
   function append(text, reported) {
