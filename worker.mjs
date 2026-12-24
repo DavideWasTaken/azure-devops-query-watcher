@@ -43,7 +43,7 @@ function configuration(env) {
 }
 
 // Non propagare mai errori di rete grezzi. L'URL di Telegram contiene il token.
-async function request(service, url, init) {
+async function request(service, url, init, read = response => response.json()) {
   let response;
   try {
     // Non inoltrare le credenziali a un URL di reindirizzamento. Anche i 3xx falliscono sotto.
@@ -63,7 +63,7 @@ async function request(service, url, init) {
     const retryAfter = status === 429 || status === 503 ? response.headers.get('retry-after') : null;
     throw Object.assign(new Error(service + ' HTTP ' + status), {status, retryAfter, rejected});
   }
-  try { return await response.json(); } catch {
+  try { return await read(response); } catch {
     throw Object.assign(new Error(service + ' ha restituito una risposta non valida.'), {status});
   }
 }
@@ -91,11 +91,13 @@ function nextAttempt(time, retryAfter) {
   return Number.isSafeInteger(until) ? Math.max(nextMinute, until) : nextMinute;
 }
 
+// Un FormData viaggia come multipart e trasporta le immagini. Il resto è JSON.
 async function telegram(env, method, body) {
+  const upload = body instanceof FormData;
   const result = await request('Telegram', 'https://api.telegram.org/bot' + env.TELEGRAM_TOKEN + '/' + method, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
+    headers: upload ? {} : { 'Content-Type': 'application/json' },
+    body: upload ? body : JSON.stringify(body)
   });
   if (result?.ok !== true) {
     throw Object.assign(new Error('Telegram non ha confermato la richiesta.'), {rejected: result?.ok === false});
@@ -143,7 +145,7 @@ async function commands(env, state, time) {
         break;
       }
       requests.push(text);
-    } else if (['/check','/status','/list'].includes(text)) {
+    } else if (['/check','/status','/list'].includes(text) || /^\/desc(?:\s|$)/.test(text)) {
       requests.push(text);
     }
   }
@@ -177,10 +179,27 @@ function activeQueries({organization, fixed}, state) {
 }
 
 async function manageQueries(env, config, state, requests) {
-  const replies = [], seeded = new Set();
+  const replies = [], seeded = new Set(), asking = new Set();
+  let answered = false;
   let queries = activeQueries(config, state);
   for (const text of requests) {
-    if (text.startsWith('/remove')) {
+    if (text.startsWith('/desc')) {
+      const [, choice, name] = /^\/desc\s+(on|off)\s+(.+)$/i.exec(text) ?? [];
+      const q = name && queries.find(item => folded(item.alias) === folded(name));
+      if (!q) {
+        replies.push('Usa /desc on oppure /desc off seguito dall’alias esatto indicato da /list.');
+        continue;
+      }
+      answered = true;
+      asking.delete(q.alias);
+      if (choice.toLowerCase() === 'on') {
+        state.descriptions[q.id] = true;
+        replies.push('Descrizione attiva per «' + q.alias + '». Riceverai testo completo e immagini dei nuovi ticket.');
+      } else {
+        delete state.descriptions[q.id];
+        replies.push('Descrizione disattivata per «' + q.alias + '». Riceverai solo l’avviso.');
+      }
+    } else if (text.startsWith('/remove')) {
       const alias = folded(text.slice('/remove'.length));
       const q = queries.find(item => folded(item.alias) === alias);
       if (!q) {
@@ -193,6 +212,8 @@ async function manageQueries(env, config, state, requests) {
         delete state.pending[q.id];
         delete state.issues[q.id];
         delete state.reported[q.id];
+        delete state.descriptions[q.id];
+        asking.delete(q.alias);
         queries = activeQueries(config, state);
         replies.push('Monitoraggio interrotto per «' + q.alias + '».');
       }
@@ -217,22 +238,31 @@ async function manageQueries(env, config, state, requests) {
         state.snapshots[q.id] = ids;
         delete state.pending[q.id];
         seeded.add(q.id);
-        replies.push('✅ Aggiunta «' + q.alias + '». Ticket già presenti · ' + ids.length + '.');
+        replies.push('✅ Aggiunta «' + q.alias + '». Ticket già presenti · ' + ids.length + '.\n' +
+          'Vuoi anche la descrizione dei nuovi ticket? /desc on ' + q.alias);
+        asking.add(q.alias);
       }
     }
   }
   if (requests.includes('/list')) {
     if (!queries.length) replies.push('Nessuna query. Usa /add Nome query URL.');
     for (const [label, items] of [['Cloudflare', config.fixed], ['Telegram', queries.slice(config.fixed.length)]]) {
-      if (items.length) replies.push(label + ' (' + items.length + ')\n' + items.map(q => '• ' + q.alias).join('\n'));
+      if (items.length) replies.push(label + ' (' + items.length + ')\n' + items.map(q => '• ' + q.alias +
+        (state.descriptions[q.id] ? ' · con descrizione' : '')).join('\n'));
     }
   }
   // Elimina anche gli invii pendenti appena la query smette di essere monitorata.
   const active = new Set(queries.map(q => q.id));
-  for (const map of [state.snapshots, state.pending, state.issues, state.reported]) {
+  for (const map of [state.snapshots, state.pending, state.issues, state.reported, state.descriptions]) {
     for (const id of Object.keys(map)) if (!active.has(id)) delete map[id];
   }
-  return {queries, seeded, reply: replies.join('\n')};
+  state.outbox = state.outbox.filter(item => state.descriptions[item.query]);
+  // I pulsanti inviano normali comandi. Non serve ricordare a quale domanda risponde un «sì».
+  const markup = asking.size ? {
+    keyboard: [...asking].map(alias => ['on','off'].map(choice => ({text: '/desc ' + choice + ' ' + alias}))),
+    resize_keyboard: true, one_time_keyboard: true
+  } : answered ? {remove_keyboard: true} : undefined;
+  return {queries, seeded, reply: replies.join('\n'), markup};
 }
 
 async function readIds(env, q) {
@@ -248,6 +278,10 @@ async function readIds(env, q) {
   return [...new Set(result.workItems.map(item => item.id))];
 }
 
+const cleanTitle = title => title
+  .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, ' ')
+  .replace(/\s+/g, ' ').trim().replace(/(?:[a-z]+:\/\/|www\.)\S+/gi, '[URL]');
+
 async function fetchTitles(env, organization, ids) {
   const titles = new Map();
   const url = 'https://dev.azure.com/' + encodeURIComponent(organization) + '/_apis/wit/workitemsbatch?api-version=7.1';
@@ -259,9 +293,7 @@ async function fetchTitles(env, organization, ids) {
     });
     for (const item of result.value) {
       const title = item?.fields?.['System.Title'];
-      if (typeof title === 'string') titles.set(item.id, title
-        .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, ' ')
-        .replace(/\s+/g, ' ').trim().replace(/(?:[a-z]+:\/\/|www\.)\S+/gi, '[URL]'));
+      if (typeof title === 'string') titles.set(item.id, cleanTitle(title));
     }
   } catch { /* I titoli sono facoltativi. Se Azure non risponde, restano gli ID. */ }
   return titles;
@@ -315,6 +347,188 @@ async function digest(env, groups, notice = '') {
     if (ids.length < group.ids.length) text += ' …';
   }
   return entities.length ? { text, entities } : { text };
+}
+
+const entities = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', euro: '€', deg: '°', middot: '·', bull: '•',
+  hellip: '…', ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»',
+  agrave: 'à', egrave: 'è', eacute: 'é', igrave: 'ì', ograve: 'ò', ugrave: 'ù',
+  Agrave: 'À', Egrave: 'È', Eacute: 'É', Igrave: 'Ì', Ograve: 'Ò', Ugrave: 'Ù'
+};
+const decode = s => s.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]{2,8}));/gi, (all, dec, hex, name) => {
+  if (name) return Object.hasOwn(entities, name) ? entities[name] : all;
+  const code = dec ? Number(dec) : parseInt(hex, 16);
+  return code > 31 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : ' ';
+});
+
+// Dal link si ricava solo il GUID. Il PAT è inviato all'URL ricostruito da fetchImage.
+function imagePart(source, organization) {
+  const url = decode(source).trim();
+  const path = /^https:\/\/(?:dev\.azure\.com\/([^/?#]+)|([a-z0-9-]+)\.visualstudio\.com)\/(?:[^/?#]+\/){0,2}_apis\/wit\/attachments\/([a-f0-9-]{36})(?:\?([^#]*))?/i.exec(url);
+  if (!path || folded(path[1] ?? path[2]) !== folded(organization) || !guid.test(path[3])) {
+    return /^https?:\/\//i.test(url) ? '[Immagine esterna: ' + url + ']' : '[Immagine non supportata]';
+  }
+  const name = new URLSearchParams(path[4]).get('fileName')?.replace(/[^\p{L}\p{N} ._-]/gu, '_').slice(-100);
+  return {image: path[3].toLowerCase(), name: name || 'immagine.png'};
+}
+
+// Testo e immagini nell'ordine in cui compaiono. Azure salva HTML oppure Markdown.
+// I segnaposto usano caratteri di controllo, già esclusi dal testo di partenza.
+function descriptionParts(source, organization) {
+  const images = [];
+  const place = url => {
+    const part = imagePart(url, organization);
+    if (typeof part === 'string') return part;
+    return '\x03' + (images.push(part) - 1) + '\x03';
+  };
+  let text = source.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/<img\b[^<>]*>/gi, tag => {
+      const src = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+      return src ? place(src[1] ?? src[2] ?? src[3]) : '';
+    });
+  if (/<\/?(?:div|p|br|span|[uo]l|li|table|h[1-6]|a|b|i|u|strong|em|pre|code|font)\b[^<>]*>/i.test(text)) {
+    text = text.replace(/<!--[\s\S]*?-->|<(style|script)\b[^<>]*>[\s\S]*?<\/\1>/gi, '')
+      .split(/(<pre\b[^<>]*>[\s\S]*?<\/pre>)/i).map((s, i) => i % 2 ? s : s.replace(/\s+/g, ' ')).join('')
+      .replace(/<a\b([^<>]*)>([\s\S]*?)<\/a>/gi, (all, attributes, label) => {
+        const url = /\shref\s*=\s*["']((?:https?:|mailto:)[^"']*)["']/i.exec(attributes)?.[1];
+        const plain = label.replace(/<[^<>]*>/g, '').trim();
+        return !url || plain === url || 'mailto:' + plain === url || plain.includes('\x03') ? label : label + ' (' + url + ')';
+      })
+      .replace(/<br\b[^<>]*>/gi, '\x02')
+      .replace(/<li\b[^<>]*>/gi, '\x01• ')
+      .replace(/<\/t[dh]>\s*(?=<t[dh]\b)/gi, ' | ')
+      .replace(/<\/?(?:p|div|tr|table|[uo]l|li|h[1-6]|pre|blockquote)\b[^<>]*>/gi, '\x01')
+      .replace(/<\/?[a-z][^<>]*>/gi, '')
+      // Un a capo in fondo a un blocco non aggiunge una riga: <div><br></div> è una sola riga vuota.
+      .replace(/ *\x02 *(?:\x01 *)?/g, '\n').replace(/ *\x01[ \x01]*/g, '\n');
+  } else {
+    text = text.replace(/!\[[^[\]\n]{0,500}\]\(<?([^\s()<>]{1,2000})>?(?:[ \t][^()\n]{0,500})?\)/g, (all, url) => place(url));
+  }
+  return decode(text).replace(/\u00a0/g, ' ').split(/\x03(\d+)\x03/)
+    .map((s, i) => i % 2 ? images[Number(s)] : s.split('\n').map(line => line.trimEnd()).join('\n').replace(/\n{3,}/g, '\n\n').trim())
+    .filter(Boolean);
+}
+
+// Nessun taglio: un testo lungo prosegue nel messaggio successivo.
+function splitText(text) {
+  const chunks = [];
+  while (text.length > 4096) {
+    let cut = text.lastIndexOf('\n', 4096);
+    if (cut < 2048) cut = text.lastIndexOf(' ', 4096);
+    if (cut < 2048) cut = /[\ud800-\udbff]/.test(text[4095]) ? 4095 : 4096;
+    chunks.push(text.slice(0, cut).trimEnd());
+    text = text.slice(cut).trimStart();
+  }
+  if (text) chunks.push(text);
+  return chunks;
+}
+
+const azureRead = env => ({ headers: { Authorization: 'Basic ' + btoa(':' + env.AZURE_PAT.trim()) } });
+
+async function readDescription(env, organization, id) {
+  // Senza progetto nel percorso, perché una query può includere ticket di altri progetti.
+  const url = 'https://dev.azure.com/' + encodeURIComponent(organization) + '/_apis/wit/workitems/' + id + '?api-version=7.1';
+  const result = await request('Azure DevOps', url, azureRead(env));
+  if (result?.id !== id || !result.fields) throw new Error('Ticket non valido.');
+  const {'System.Title': title, 'System.Description': description, 'Microsoft.VSTS.TCM.ReproSteps': steps} = result.fields;
+  // Nei bug il testo sta di solito nei passaggi per riprodurre il problema.
+  const parts = [description, steps].filter(s => typeof s === 'string')
+    .flatMap(s => descriptionParts(s, organization));
+  const header = '📄 #' + id + (typeof title === 'string' ? ' — ' + cleanTitle(title) : '');
+  const first = typeof parts[0] === 'string' ? parts.shift() : parts.length ? '' : 'Nessuna descrizione.';
+  return [header + (first && '\n\n' + first), ...parts].flatMap(part => typeof part === 'string' ? splitText(part) : part);
+}
+
+const maxImage = 20 * 1024 * 1024;
+
+async function fetchImage(env, organization, {image, name}) {
+  const url = 'https://dev.azure.com/' + encodeURIComponent(organization) + '/_apis/wit/attachments/' + image + '?api-version=7.1';
+  return request('Azure DevOps', url, azureRead(env), async response => {
+    // La memoria del Worker è limitata. Oltre la soglia l'immagine resta su Azure.
+    if (Number(response.headers.get('content-length')) > maxImage) {
+      await response.body?.cancel();
+      return null;
+    }
+    const blob = await response.blob();
+    return blob.size && blob.size <= maxImage ? new File([blob], name) : null;
+  });
+}
+
+async function sendImage(env, chat, file, caption) {
+  // sendPhoto accetta fino a 10 MB e non tutti i formati. sendDocument conserva il file originale.
+  const photo = file.size <= 10 * 1024 * 1024 && /\.(?:png|jpe?g|webp)$/i.test(file.name);
+  for (const [method, field] of [['sendPhoto','photo'], ['sendDocument','document']].slice(photo ? 0 : 1)) {
+    const form = new FormData();
+    form.set('chat_id', String(chat));
+    form.set('protect_content', 'true');
+    form.set('caption', caption);
+    form.set(field, file, file.name);
+    try { return await telegram(env, method, form); } catch (error) {
+      if (error.status !== 400 && error.status !== 413) throw error;
+    }
+  }
+  return sendText(env, chat, caption + ' · Immagine rifiutata da Telegram. Aprila su Azure DevOps.');
+}
+
+const sendText = (env, chat, text) => telegram(env, 'sendMessage', {
+  chat_id: chat, text, protect_content: true, link_preview_options: {is_disabled: true}
+});
+
+// Consegna le descrizioni in coda entro il budget di richieste del ciclo e riprende dal punto
+// raggiunto al minuto successivo. In D1 restano solo gli ID, mai il contenuto dei ticket.
+async function deliverDescriptions(env, organization, state, save, time, budget) {
+  // Dopo tre letture fallite la consegna prosegue con un avviso al posto del contenuto.
+  const postponed = (item, error) => {
+    item.attempts = (item.attempts ?? 0) + 1;
+    item.next = nextAttempt(time, error.retryAfter);
+    return item.attempts < maxAttempts;
+  };
+  tickets: for (const item of [...state.outbox]) {
+    if (item.next > time) continue;
+    if (budget < 8) break;
+    budget--;
+    let parts;
+    try { parts = await readDescription(env, organization, item.id); } catch (error) {
+      if (postponed(item, error)) continue;
+      parts = ['📄 #' + item.id + ' — Descrizione non disponibile. ' + diagnosis(error) + httpCode(error) + '.'];
+      item.part = 0;
+    }
+    const total = parts.filter(part => part.image).length;
+    for (let i = item.part; i < parts.length; i++) {
+      if (budget < 7) break tickets;
+      const part = parts[i];
+      const caption = part.image && '#' + item.id + ' · ' + parts.slice(0, i + 1).filter(p => p.image).length + '/' + total;
+      let file, text = part;
+      if (part.image) {
+        budget--;
+        try {
+          file = await fetchImage(env, organization, part);
+          text = caption + ' · Immagine vuota o oltre 20 MB. Aprila su Azure DevOps.';
+        } catch (error) {
+          if (postponed(item, error)) continue tickets;
+          text = caption + ' · Immagine non disponibile' + httpCode(error) + '. Aprila su Azure DevOps.';
+        }
+      }
+      // Come per i riepiloghi, salva prima di inviare. Solo un rifiuto esplicito è ripetibile.
+      delete item.attempts;
+      delete item.next;
+      item.part = i + 1;
+      await save();
+      budget -= file ? 4 : 2;
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      try {
+        await (file ? sendImage(env, state.chat, file, caption) : sendText(env, state.chat, text));
+      } catch (error) {
+        // Un contenuto non valido lo resterebbe anche al prossimo invio e bloccherebbe la coda.
+        if (error.rejected && error.status !== 400) item.part = i;
+        else state.uncertainAt = time;
+        await save();
+        throw error;
+      }
+    }
+    state.outbox = state.outbox.filter(other => other !== item);
+  }
+  await save();
 }
 
 // Un solo controllo alla volta, anche con due eventi cron sovrapposti.
@@ -442,6 +656,7 @@ function statusText(state, total, delivering) {
     'Query configurate · ' + total + ' · Query in errore · ' + state.errors
   ];
   if (state.uncertainAt) lines.push('⚠️ Ultima consegna incerta · ' + utc(state.uncertainAt) + '. Nessun reinvio automatico.');
+  if (state.outbox.length) lines.push('Descrizioni in consegna · ' + state.outbox.length);
   if (!delivering) {
     const count = Object.values(state.pending).reduce((n, ids) => n + ids.length, 0);
     if (count) lines.push('Ingressi in attesa di conferma · ' + count);
@@ -450,12 +665,21 @@ function statusText(state, total, delivering) {
 }
 
 function clearDelivery(state) {
+  // Le descrizioni seguono il riepilogo. Un ticket presente in più query arriva una volta sola.
+  for (const [query, ids] of Object.entries(state.pending)) {
+    if (!state.descriptions[query]) continue;
+    for (const id of ids) {
+      if (!state.outbox.some(item => item.id === id)) state.outbox.push({id, query, part: 0});
+    }
+  }
   state.pending = {};
   delete state.warnDate;
   delete state.sending;
 }
 
 async function tick(env, config, time, state, save) {
+  state.descriptions ??= {};
+  state.outbox ??= [];
   // Se il processo si è interrotto dopo la prenotazione, Telegram potrebbe aver già consegnato.
   if (state.sending) {
     state.uncertainAt = state.sending;
@@ -473,7 +697,7 @@ async function tick(env, config, time, state, save) {
   state.reported ??= {};
   delete state.denied;
   delete state.warnAccess;
-  const {queries, seeded, reply} = await manageQueries(env, config, state, requests);
+  const {queries, seeded, reply, markup} = await manageQueries(env, config, state, requests);
   // Una lettura per fascia di mezz'ora, anche se il primo tick della fascia salta.
   const slot = Math.floor(time / 1800000);
   const forced = requests.includes('/check');
@@ -522,6 +746,7 @@ async function tick(env, config, time, state, save) {
     append(issueDetails(queries, state.issues, true));
   }
   append(reply);
+  if (reply && markup) packets.at(-1).payload.reply_markup = markup;
 
   if (!packets.length) await save();
   for (const [i, {payload, alert, reported}] of packets.entries()) {
@@ -548,6 +773,11 @@ async function tick(env, config, time, state, save) {
       clearDelivery(state);
       await save();
     }
+  }
+  if (state.outbox.length) {
+    // Il piano gratuito consente 50 richieste per esecuzione. Conta anche quelle verso D1.
+    const used = 9 + (due ? queries.length : 0) + packets.length * 3;
+    await deliverDescriptions(env, config.organization, state, save, time, 50 - used);
   }
   if (pollError) throw pollError;
   if (failures.length) throw new Error(failures.join(' | '));

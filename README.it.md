@@ -51,8 +51,18 @@ Il Worker verifica i comandi su Telegram ogni minuto senza esporre un indirizzo 
 | `/status` | Mostra l’ultimo controllo riuscito, le eventuali consegne incerte e, per ogni query in errore, alias, tentativi e problema rilevato. |
 | `/check` | Avvia un controllo aggiuntivo e risponde anche quando non ci sono novità. |
 | `/add` | Mostra le istruzioni. Aggiungi alias e URL della query salvata per iniziare a monitorarla. |
-| `/list` | Elenca tutti gli alias indicando per ciascuno l’origine, Cloudflare o Telegram. |
+| `/list` | Elenca tutti gli alias indicando per ciascuno l’origine, Cloudflare o Telegram, e se la descrizione è attiva. |
+| `/desc on Bug urgenti` | Per i nuovi ticket di quella query invia anche la descrizione completa con le immagini. `/desc off` torna al solo avviso. |
 | `/remove Bug urgenti` | Interrompe il monitoraggio di una query aggiunta dalla chat. La query su Azure resta intatta. |
+
+### Descrizione completa e immagini
+
+Dopo `/add` il bot chiede se vuoi anche la descrizione e mostra due pulsanti che inviano `/desc on` oppure `/desc off`. Finché non la attivi ricevi solo l’avviso. Il comando vale anche per le query già presenti e per quelle fisse.
+
+- La descrizione segue il riepilogo. **Il testo arriva tutto**. Se supera il limite di Telegram prosegue nei messaggi successivi. Per i bug include anche i passaggi per riprodurre il problema.
+- **Le immagini allegate arrivano nell’ordine del testo**, fino a 20 MB ciascuna. Quelle ospitate fuori dalla tua organizzazione Azure DevOps compaiono come link, perché il Worker invia il PAT solo alla tua organizzazione.
+- Se i contenuti sono tanti la consegna continua nei minuti successivi, per rispettare le [50 richieste per esecuzione](https://developers.cloudflare.com/workers/platform/limits/) del piano gratuito. `/status` mostra quante descrizioni restano e `/desc off` annulla quelle in coda per la query.
+- Un ticket presente in più query con descrizione arriva una volta sola. Se una lettura fallisce tre volte ricevi un avviso al posto del contenuto.
 
 ### Variabili di testo facoltative del Worker
 
@@ -103,10 +113,10 @@ Cambiare l’alias di una query fissa conserva lo storico. Modificare i filtri p
 
 ## Privacy e affidabilità
 
-- Verifica che l’azienda consenta l’uso di Cloudflare e Telegram. Il PAT può leggere altri ticket accessibili al titolare. Il riepilogo standard include alias, conteggi e ID. Attivando titoli o link condividi con Telegram il testo dei titoli o gli URL interni di Azure con il nome dell’organizzazione.
+- Verifica che l’azienda consenta l’uso di Cloudflare e Telegram. Il PAT può leggere altri ticket accessibili al titolare. Il riepilogo standard include alias, conteggi e ID. Attivando la descrizione condividi con Telegram il testo e le immagini dei ticket, che possono contenere dati riservati. Attivando titoli o link condividi con Telegram il testo dei titoli o gli URL interni di Azure con il nome dell’organizzazione.
 - Lascia disattivata la registrazione degli URL in uscita. L’[API Telegram](https://core.telegram.org/bots/api#making-requests) include il token del bot nel percorso. Se il bot tace, controlla **Trigger Events → View events** e il codice di abbinamento.
 - Una lettura fallita mantiene l’ultimo risultato valido della query. Se Telegram rifiuta esplicitamente un invio, il Worker riprova al controllo Azure successivo anche per i ticket nel frattempo usciti. Il riepilogo mostra ogni ID una volta per query. Se l’esito è incerto o il salvataggio finale fallisce, controlla `/status`. Per evitare duplicati il Worker non ripete automaticamente quell’invio, quindi potresti perdere un messaggio.
-- D1 salva in una riga l’ID della chat, gli elenchi degli ID per query, gli ID in attesa e lo stato. Usa query leggere per rispettare il [limite di 2 MB per riga](https://developers.cloudflare.com/d1/platform/limits/) e il [tempo di CPU del piano gratuito](https://developers.cloudflare.com/workers/platform/limits/). Per elenchi lunghi il messaggio mostra i conteggi e abbrevia la lista degli ID.
+- D1 salva in una riga l’ID della chat, gli elenchi degli ID per query, gli ID in attesa e lo stato. I testi e le immagini dei ticket non vengono salvati. Usa query leggere per rispettare il [limite di 2 MB per riga](https://developers.cloudflare.com/d1/platform/limits/) e il [tempo di CPU del piano gratuito](https://developers.cloudflare.com/workers/platform/limits/). Per elenchi lunghi il messaggio mostra i conteggi e abbrevia la lista degli ID.
 
 ## Aggiornamento da KV
 

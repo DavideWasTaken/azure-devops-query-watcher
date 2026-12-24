@@ -37,7 +37,7 @@ function setup(t, count = 2) {
     env, db, queries, reads, messages, batches, updates: [privateMessage(123)],
     next: Date.parse('2026-03-01T09:00:00Z'),
     state() {return JSON.parse(db.prepare('SELECT data FROM watcher').get().data);},
-    response: { ok: true, result: { message_id: 1 } }, calls: [],
+    response: { ok: true, result: { message_id: 1 } }, calls: [], tickets: {}, images: {}, uploads: [],
     async run(...rows) {
       rig.rows = rows;
       const time = rig.next;
@@ -60,8 +60,18 @@ function setup(t, count = 2) {
         rig.updates = [];
         return Response.json({ok: true, result: updates});
       }
-      if (!url.pathname.endsWith('/sendMessage')) throw new Error('Metodo inatteso');
+      const method = url.pathname.split('/').at(-1);
+      if (init.body instanceof FormData) {
+        const form = Object.fromEntries(init.body);
+        rig.uploads.push({method, form});
+        messages.push({method, text: form.caption});
+        const refused = rig.refuse?.[method];
+        if (refused) return refused < 500 ? Response.json({ok: false}, {status: refused}) : new Response('', {status: refused});
+        return Response.json({ok: true, result: {}});
+      }
+      if (method !== 'sendMessage') throw new Error('Metodo inatteso');
       messages.push(JSON.parse(init.body));
+      if (rig.pick) return rig.pick(messages.at(-1));
       if (rig.failAfterSend) rig.failSave = true;
       if (rig.response instanceof Error) throw rig.response;
       if (rig.response instanceof Response) return rig.response;
@@ -70,6 +80,14 @@ function setup(t, count = 2) {
     if (url.pathname.endsWith('/workitemsbatch')) {
       batches.push({url,init});
       return rig.titles ?? Response.json({value:[]});
+    }
+    const item = /^\/esempio\/_apis\/wit\/(workitems|attachments)\/([^/]+)$/i.exec(url.pathname);
+    if (url.hostname === 'dev.azure.com' && item) {
+      const value = item[1] === 'workitems' ? rig.tickets[item[2]] : rig.images[item[2]];
+      if (value instanceof Error) throw value;
+      if (value instanceof Response) return value.clone();
+      if (value === undefined) return new Response('', {status: 404});
+      return item[1] === 'workitems' ? Response.json({id: Number(item[2]), fields: value}) : new Response(value);
     }
     const index = queries.findIndex(q => url.pathname.endsWith(q.id));
     if (url.hostname !== 'dev.azure.com' || index < 0) throw new Error('URL inatteso');
@@ -1043,4 +1061,242 @@ test('Telegram: /list non accorcia le notifiche e resta nei limiti con 40 query 
   assert.ok(s.messages.every(m=>m.text.length<=4096));
   assert.match(s.messages[0].text,/#1000039000/);
   assert.match(s.messages[1].text,/Cloudflare[\s\S]*Coda 40/);
+});
+
+// Attiva la descrizione per la prima query e porta i ticket indicati in consegna.
+const picture = n => 'fedcba98-1234-4321-8888-' + String(n).padStart(12, '0');
+const img = n => '<img src="https://dev.azure.com/esempio/Progetto%20QA/_apis/wit/attachments/' + picture(n) +
+  '?fileName=schermata' + n + '.png" alt="x">';
+async function described(t, tickets, count = 1) {
+  const s = setup(t, count);
+  t.mock.method(globalThis, 'setTimeout', run => queueMicrotask(run));
+  s.tickets = tickets;
+  s.updates.push(cmd('/desc on Coda 1', 2));
+  await s.run(...s.queries.map(() => []));
+  s.messages.length = 0;
+  return s;
+}
+const ticket = (description, more) => ({'System.Title': 'Nuovo campo', 'System.Description': description, ...more});
+const news = s => s.run(Object.keys(s.tickets).map(Number));
+
+test('Descrizione: /add propone la scelta con due pulsanti, che sono comandi veri', async t => {
+  const s=setup(t,1);
+  s.env.QUERIES='{"organization":"esempio"}';
+  s.updates.push(cmd('/add Assegnati a me '+link(1),2));
+  await s.run([5]);
+  const {text,reply_markup}=s.messages[0];
+  assert.match(text,/descrizione/);
+  const [[on,off]]=reply_markup.keyboard;
+  assert.deepEqual([on.text,off.text],['/desc on Assegnati a me','/desc off Assegnati a me']);
+  assert.deepEqual(s.state().descriptions,{});
+  s.updates=[cmd(on.text,3),cmd('/list',4)];
+  await s.tick(at('09:01'));
+  assert.deepEqual(s.state().descriptions,{[query(1).id]:true});
+  assert.deepEqual(s.messages[1].reply_markup,{remove_keyboard:true});
+  assert.match(s.messages[1].text,/• Assegnati a me · con descrizione/);
+  s.updates=[cmd(off.text,5)];
+  await s.tick(at('09:02'));
+  assert.deepEqual(s.state().descriptions,{});
+});
+
+test('Descrizione: vale anche per le query fisse, alias ignoto spiegato, estranei ignorati', async t => {
+  const s=setup(t,1);
+  s.updates.push(cmd('/desc on coda 1',2),privateMessage(456,'/desc off Coda 1',3),cmd('/desc on Altra',4),cmd('/desc',5));
+  await s.run([]);
+  assert.deepEqual(s.state().descriptions,{[query(1).id]:true});
+  assert.equal(s.messages[0].text.match(/Usa \/desc on/g).length,2);
+});
+
+test('Descrizione: solo per le query scelte, dopo l’avviso, senza conservarla in D1', async t => {
+  const s=await described(t,{7:ticket('<div>Testo riservato</div>'),8:ticket('Mai letto')},2);
+  await s.run([7],[8]);
+  assert.equal(s.messages.length,2);
+  assert.match(s.messages[0].text,/#7[\s\S]*#8/);
+  assert.equal(s.messages[1].text,'📄 #7 — Nuovo campo\n\nTesto riservato');
+  assert.equal(s.messages[1].protect_content,true);
+  assert.equal(s.calls.filter(c=>/workitems\/8/.test(c.url)).length,0);
+  assert.deepEqual(s.state().outbox,[]);
+  assert.doesNotMatch(JSON.stringify(s.state()),/riservato|Nuovo campo/);
+  await s.run([7],[8]);
+  assert.equal(s.messages.length,2);
+});
+
+test('Descrizione: lo stesso ticket in due query arriva una volta sola', async t => {
+  const s=await described(t,{7:ticket('Uno')},2);
+  s.updates=[cmd('/desc on Coda 2',3)];
+  await s.run([7],[7]);
+  assert.equal(s.messages.filter(m=>m.text.startsWith('📄')).length,1);
+});
+
+test('Descrizione: HTML leggibile con righe, elenchi, tabelle, link, codice ed entità', async t => {
+  const s=await described(t,{7:ticket('<style>p{color:red}</style><div>Perch&eacute; &lt;T&gt; &amp;amp; 5 &#8364;</div><div><br></div>\n<ul><li>uno</li><li><b>due</b></li></ul>' +
+    '<table><tr><td>A</td><td>B</td></tr><tr><td>1</td><td>2</td></tr></table>' +
+    '<a href="https://example.com/?a=1&amp;b=2">guida</a> <a href="https://example.com">https://example.com</a><pre>if (x)\n  y();</pre>')});
+  await news(s);
+  assert.equal(s.messages[1].text,'📄 #7 — Nuovo campo\n\nPerché <T> &amp; 5 €\n\n• uno\n• due\nA | B\n1 | 2\n' +
+    'guida (https://example.com/?a=1&b=2) https://example.com\nif (x)\n  y();');
+});
+
+test('Descrizione: un testo lunghissimo arriva tutto, in più messaggi entro il limite', async t => {
+  const words=Array.from({length:4000},(_,i)=>'parola'+i+(i%50?'':' 😀'));
+  const s=await described(t,{7:ticket('<div>'+words.join(' ')+'</div><div>'+'😀'.repeat(5000)+'</div>')});
+  await news(s);
+  const texts=s.messages.slice(1).map(m=>m.text);
+  assert.ok(texts.length>8);
+  assert.ok(texts.every(x=>x.length<=4096 && x.isWellFormed()));
+  const all=texts.join(' ');
+  for (const w of words) assert.ok(all.includes(w),w);
+  assert.equal(all.match(/😀/g).length,5080);
+});
+
+test('Descrizione: immagini nell’ordine del testo, scaricate con il PAT e caricate su Telegram', async t => {
+  const s=await described(t,{7:ticket('<div>Prima</div>'+img(1)+'<div>Mezzo</div><a href="https://dev.azure.com/x">'+img(2)+'</a><div>Fine</div>')});
+  s.images={[picture(1)]:'AAA',[picture(2)]:'BBBB'};
+  await news(s);
+  assert.deepEqual(s.messages.slice(1).map(m=>m.text),
+    ['📄 #7 — Nuovo campo\n\nPrima','#7 · 1/2','Mezzo','#7 · 2/2','Fine']);
+  assert.deepEqual(s.uploads.map(u=>[u.method,u.form.photo.name,u.form.photo.size,u.form.chat_id,u.form.protect_content]),
+    [['sendPhoto','schermata1.png',3,'123','true'],['sendPhoto','schermata2.png',4,'123','true']]);
+  const reads=s.calls.filter(c=>c.url.pathname.includes('/attachments/'));
+  assert.ok(reads.every(c=>c.init.headers.Authorization && c.init.redirect==='manual'));
+  assert.ok(s.calls.filter(c=>c.url.hostname==='api.telegram.org').every(c=>!c.init.headers?.Authorization));
+});
+
+test('Descrizione: immagini Markdown e indirizzo visualstudio.com', async t => {
+  const url='https://esempio.visualstudio.com/_apis/wit/attachments/'+picture(3)+'?fileName=a%2F..b.png';
+  const s=await described(t,{7:ticket('## Titolo\nList<str> a < b\n![x]('+url+' =300x200)\nfine')});
+  s.images={[picture(3)]:'AAA'};
+  await news(s);
+  assert.equal(s.messages[1].text,'📄 #7 — Nuovo campo\n\n## Titolo\nList<str> a < b');
+  assert.equal(s.uploads[0].form.photo.name,'a_..b.png');
+  assert.equal(s.messages[3].text,'fine');
+});
+
+test('Descrizione: il PAT non raggiunge mai immagini di altri host o organizzazioni', async t => {
+  const id=picture(1);
+  const bad=['https://evil.example/_apis/wit/attachments/'+id,'https://dev.azure.com.evil.example/esempio/_apis/wit/attachments/'+id,
+    'https://dev.azure.com/altra/_apis/wit/attachments/'+id,'https://dev.azure.com@evil.example/esempio/_apis/wit/attachments/'+id,
+    'http://dev.azure.com/esempio/_apis/wit/attachments/'+id,'data:image/png;base64,AAAA','file:///c:/x.png'];
+  const s=await described(t,{7:ticket(bad.map(u=>'<img src="'+u+'">').join('<br>'))});
+  await news(s);
+  assert.equal(s.uploads.length,0);
+  assert.ok(s.calls.every(c=>['api.telegram.org','dev.azure.com'].includes(c.url.hostname)));
+  assert.equal(s.calls.filter(c=>c.url.pathname.includes('/attachments/')).length,0);
+  assert.equal(s.messages[1].text.match(/Immagine esterna/g).length,5);
+  assert.equal(s.messages[1].text.match(/Immagine non supportata/g).length,2);
+});
+
+test('Descrizione: bug con passaggi, campo vuoto e sola immagine', async t => {
+  const s=await described(t,{7:ticket(undefined,{'Microsoft.VSTS.TCM.ReproSteps':'<p>Apri il form</p>'}),8:ticket('<div><br></div>'),9:ticket(img(1))});
+  s.images={[picture(1)]:'AAA'};
+  await news(s);
+  assert.deepEqual(s.messages.slice(1).map(m=>m.text),['📄 #7 — Nuovo campo\n\nApri il form',
+    '📄 #8 — Nuovo campo\n\nNessuna descrizione.','📄 #9 — Nuovo campo','#9 · 1/1']);
+});
+
+test('Descrizione: se Telegram rifiuta la foto prova come file, poi avvisa', async t => {
+  const s=await described(t,{7:ticket(img(1))});
+  s.images={[picture(1)]:'AAA'};
+  s.refuse={sendPhoto:400};
+  await news(s);
+  assert.deepEqual(s.uploads.map(u=>u.method),['sendPhoto','sendDocument']);
+  assert.equal(s.messages.length,4);
+  s.refuse={sendPhoto:400,sendDocument:413};
+  s.tickets={8:ticket(img(1))};
+  await news(s);
+  assert.match(s.messages.at(-1).text,/#8 · 1\/1 · Immagine rifiutata/);
+});
+
+test('Descrizione: immagine irraggiungibile riprovata tre volte senza ripetere il testo', async t => {
+  const s=await described(t,{7:ticket('Inizio'+img(1)+'Fine')});
+  s.images={[picture(1)]:new Response('',{status:503})};
+  await news(s);
+  assert.equal(s.messages.length,2);
+  const start=s.next-1800000;
+  await s.tick(start+60000);
+  assert.equal(s.messages.length,2);
+  await s.tick(start+120000);
+  assert.deepEqual(s.messages.slice(2).map(m=>m.text),['#7 · 1/1 · Immagine non disponibile · HTTP 503. Aprila su Azure DevOps.','Fine']);
+  assert.deepEqual(s.state().outbox,[]);
+});
+
+test('Descrizione: ticket illeggibile segnalato dopo tre tentativi, gli altri proseguono', async t => {
+  const s=await described(t,{7:new Response('',{status:403}),8:ticket('Ok')});
+  await news(s);
+  assert.match(s.messages[1].text,/#8/);
+  const start=s.next-1800000;
+  await s.tick(start+60000);
+  await s.tick(start+120000);
+  assert.equal(s.messages.length,3);
+  assert.match(s.messages[2].text,/#7 — Descrizione non disponibile\. Accesso negato.*403/);
+});
+
+test('Descrizione: esito incerto non ripetuto, rifiuto esplicito ripreso dallo stesso punto', async t => {
+  const s=await described(t,{7:ticket('Uno'+img(1)+'Due')});
+  s.images={[picture(1)]:'AAA'};
+  s.refuse={sendPhoto:429};
+  await assert.rejects(news(s),/429/);
+  assert.equal(s.state().outbox[0].part,1);
+  s.refuse={sendPhoto:502};
+  const start=s.next-1800000;
+  await assert.rejects(s.tick(start+60000),/502/);
+  assert.ok(s.state().uncertainAt);
+  delete s.refuse;
+  await s.tick(start+120000);
+  assert.deepEqual(s.messages.slice(1).map(m=>m.text),['📄 #7 — Nuovo campo\n\nUno','#7 · 1/1','#7 · 1/1','Due']);
+});
+
+test('Descrizione: tanti ticket e immagini restano entro 50 richieste per ciclo e arrivano tutti', async t => {
+  const ids=Array.from({length:12},(_,i)=>i+1);
+  const s=await described(t,Object.fromEntries(ids.map(i=>[i,ticket('T'+i+img(1)+img(2)+img(3))])),30);
+  s.images={[picture(1)]:'A',[picture(2)]:'B',[picture(3)]:'C'};
+  const {prepare}=s.env.DB;
+  let sql=0;
+  s.env.DB.prepare=text=>{sql++;return prepare(text);};
+  const none=s.queries.slice(1).map(()=>[]);
+  let time=s.next, ticks=0;
+  do {
+    const before=s.calls.length; sql=0;
+    s.rows=[ids,...none];
+    await s.tick(time);
+    assert.ok(s.calls.length-before+sql<=50,'richieste '+(s.calls.length-before+sql));
+    time+=60000;
+  } while (s.state().outbox.length && ++ticks<29);
+  assert.equal(s.uploads.length,36);
+  assert.equal(s.messages.filter(m=>m.text.startsWith('📄')).length,12);
+});
+
+test('Descrizione: /desc off e /remove svuotano la coda, /status la mostra', async t => {
+  const s=await described(t,{7:new Response('',{status:503})});
+  await news(s);
+  const start=s.next-1800000;
+  s.updates=[cmd('/status',8)];
+  await s.tick(start+60000);
+  assert.match(s.messages.at(-1).text,/Descrizioni in consegna · 1/);
+  s.updates=[cmd('/desc off Coda 1',9)];
+  await s.tick(start+120000);
+  assert.deepEqual(s.state().outbox,[]);
+  assert.match(s.messages.at(-1).text,/disattivata/);
+});
+
+test('Descrizione: un Markdown malformato non blocca il Worker', async t => {
+  const s=await described(t,{7:ticket('![x]('.repeat(10000)+' '.repeat(20000)+'fine')});
+  const start=performance.now();
+  await news(s);
+  assert.ok(performance.now()-start<2000);
+  assert.match(s.messages.at(-1).text,/fine$/);
+});
+
+test('Descrizione: un testo rifiutato come non valido non blocca i ticket successivi', async t => {
+  const s=await described(t,{7:ticket('Uno'),8:ticket('Due')});
+  const send=s.response;
+  s.rows=[[7,8]];
+  const time=s.next;
+  s.pick=body=>body.text.startsWith('📄 #7')?Response.json({ok:false},{status:400}):Response.json(send);
+  await assert.rejects(s.tick(time),/400/);
+  assert.ok(s.state().uncertainAt);
+  await s.tick(time+60000);
+  assert.equal(s.messages.filter(m=>m.text.startsWith('📄 #7')).length,1);
+  assert.match(s.messages.at(-1).text,/#8[\s\S]*Due/);
+  assert.deepEqual(s.state().outbox,[]);
 });

@@ -51,8 +51,18 @@ The Worker polls Telegram once a minute without a public HTTP endpoint. A new [C
 | `/status` | See the last successful run, any uncertain deliveries and each failing query’s alias, attempt count and problem. |
 | `/check` | Run an extra check and reply even if there are no new work items. |
 | `/add` | Show instructions. Include an alias and a saved query URL to start monitoring it. |
-| `/list` | List all aliases and show whether each comes from Cloudflare or Telegram. |
+| `/list` | List all aliases and show whether each comes from Cloudflare or Telegram, and whether descriptions are on. |
+| `/desc on Urgent bugs` | For new items in that query, also send the full description with its images. `/desc off` goes back to the alert only. |
 | `/remove Bug urgenti` | Stop monitoring a query added via chat. The saved Azure query stays intact. |
+
+### Full descriptions and images
+
+After `/add` the bot asks whether you also want descriptions and shows two buttons that send `/desc on` or `/desc off`. Until you turn them on you only get the alert. The command also works for existing and fixed queries.
+
+- The description follows the digest. **The whole text is sent**. If it exceeds Telegram's limit it continues in the next messages. For bugs it also includes the repro steps.
+- **Attached images arrive in the order of the text**, up to 20 MB each. Images hosted outside your Azure DevOps organization appear as links, because the Worker only sends the PAT to your organization.
+- When there is a lot of content, delivery continues over the following minutes to respect the [50 requests per invocation](https://developers.cloudflare.com/workers/platform/limits/) of the free plan. `/status` shows how many descriptions are left and `/desc off` cancels the queued ones for that query.
+- An item present in several queries with descriptions is sent once. If a read fails three times you get a notice in place of the content.
 
 ### Optional text variables
 
@@ -103,10 +113,10 @@ Renaming a fixed alias preserves its history. Editing filters can bring existing
 
 ## Privacy and reliability
 
-- Check your organization's policies before sending work data to Cloudflare and Telegram. The PAT can read other items available to its owner. By default, the digest contains aliases, counts and IDs. Enabling titles or links shares ticket text or internal Azure URLs, including your organization name, with Telegram.
+- Check your organization's policies before sending work data to Cloudflare and Telegram. The PAT can read other items available to its owner. By default, the digest contains aliases, counts and IDs. Enabling descriptions shares the text and images of your items with Telegram, which may include confidential data. Enabling titles or links shares ticket text or internal Azure URLs, including your organization name, with Telegram.
 - Keep outbound URL tracing disabled. The [Telegram Bot API](https://core.telegram.org/bots/api#making-requests) includes the bot token in the URL path. If the bot is silent, check **Trigger Events → View events** and the pairing code.
 - A failed Azure read preserves that query's previous results. If Telegram explicitly rejects a digest, the next Azure check retries those entries even if they have since left the query. Each ID appears once per query in the digest. If delivery is uncertain or the final database write fails, check `/status`. The watcher avoids automatic resends in that case, so a message can be missed. Exactly-once delivery is not guaranteed.
-- D1 stores the chat ID, query snapshots, pending IDs and status in one row. Keep result sets small enough for the [2 MB D1 row limit](https://developers.cloudflare.com/d1/platform/limits/) and the [Workers Free CPU allowance](https://developers.cloudflare.com/workers/platform/limits/). Long digests show counts and truncate the ID list.
+- D1 stores the chat ID, query snapshots, pending IDs and status in one row. Item text and images are not stored. Keep result sets small enough for the [2 MB D1 row limit](https://developers.cloudflare.com/d1/platform/limits/) and the [Workers Free CPU allowance](https://developers.cloudflare.com/workers/platform/limits/). Long digests show counts and truncate the ID list.
 
 ## Upgrade from KV
 
