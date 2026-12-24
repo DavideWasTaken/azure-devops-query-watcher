@@ -23,12 +23,12 @@ La prima lettura valida di ogni query registra i ticket già presenti senza segn
 
 ## Avvio rapido
 
-**Usi già D1?** Pubblica solo il nuovo [worker.mjs](worker.mjs) sul Worker esistente. Mantieni lo stesso database, i Secret e il trigger. Se usi KV, segui la [procedura di aggiornamento](#aggiornamento-da-kv).
+**Usi già D1?** Pubblica solo il nuovo [worker.mjs](worker.mjs) sul Worker esistente. Mantieni lo stesso database, i Secret e il trigger. Se usi KV, segui la [procedura di aggiornamento](#aggiornamento-da-kv). Le versioni senza `BOT_LANGUAGE` scrivevano sempre in italiano: per continuare così imposta `BOT_LANGUAGE` a `it` prima di aggiornare il codice.
 
 1. Crea un bot con [@BotFather](https://t.me/BotFather) tramite `/newbot`. Lascia disattivati i webhook e usa il bot solo per questo Worker.
 2. Crea un [PAT di Azure DevOps](https://learn.microsoft.com/it-it/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops) per una sola organizzazione con **Work Items → Read**. Imposta una scadenza. Scegli query salvate di tipo **elenco semplice** accessibili tramite [API per ID](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/wiql/query-by-id?view=azure-devops-rest-7.1).
 3. Estrai lo ZIP e apri **Avvio.html** nel browser. Nella guida offline inserisci solo il nome dell’organizzazione Azure DevOps per aggiungere le query in seguito da Telegram. Per impostare query fisse inserisci gli alias e gli URL delle query salvate. Usa **Copia QUERIES** e **Copia PAIR_CODE**. Tieni aperta la pagina fino all’abbinamento. Se la ricarichi il codice cambia.
-4. Premi **Deploy to Cloudflare** in alto. La [procedura guidata](https://developers.cloudflare.com/workers/platform/deploy-buttons/) copia il repository nel tuo account Git e configura un database D1 dedicato con il nome di collegamento `DB`. Inserisci i quattro Secret indicati sotto e completa la pubblicazione. Se manca un campo, aggiungilo come **Secret** in **Settings → Variables and Secrets**.
+4. Premi **Deploy to Cloudflare** in alto. La [procedura guidata](https://developers.cloudflare.com/workers/platform/deploy-buttons/) copia il repository nel tuo account Git e configura un database D1 dedicato con il nome di collegamento `DB`. Inserisci i quattro Secret indicati sotto e completa la pubblicazione. Se manca un campo, aggiungilo come **Secret** in **Settings → Variables and Secrets**. Nella stessa pagina aggiungi la variabile `BOT_LANGUAGE` con valore `it`, di tipo **Text**, per ricevere i messaggi in italiano.
 5. Subito prima o dopo la pubblicazione usa **Copia comando** per inviare `/start <PAIR_CODE>` con il tuo codice nella **chat privata con il bot**. Tieni riservato il codice. Dopo la prima esecuzione invia `/status`. Quando il bot risponde, rimuovi il Secret `PAIR_CODE` e salva.
 
 | Secret Cloudflare | Valore |
@@ -68,6 +68,7 @@ Dopo `/add` il bot chiede se vuoi anche la descrizione e mostra due pulsanti che
 
 | Variabile | Effetto |
 | --- | --- |
+| `BOT_LANGUAGE` | Lingua dei messaggi del bot. Con `it` sono in italiano, altrimenti in inglese. |
 | `SHOW_TITLES` | Con `true` include i titoli disponibili. Disattivata di default. |
 | `SHOW_LINKS` | Con `true` rende cliccabili gli ID su Telegram. Disattivata di default. |
 | `PAT_EXPIRES_ON` | Usa `YYYY-MM-DD` per ricevere un solo promemoria alla data indicata, in UTC. Aggiorna o rimuovi la data quando rinnovi il PAT. Gli avvisi per le query in errore funzionano anche senza questa data. |
@@ -126,4 +127,4 @@ Sospendi il vecchio trigger. Nello **stesso Worker** mantieni il collegamento al
 
 Esegui `node --test` con Node.js 22.13 o successivo. I test usano SQLite integrato e servizi simulati, senza installare pacchetti o fornire credenziali reali. GitHub Actions esegue solo i test. Il monitoraggio inizia dopo la pubblicazione su Cloudflare e l’abbinamento della chat.
 
-Dopo una modifica a `worker.mjs`, esegui `node scripts/sync-guide.mjs` per aggiornare la copia incorporata in `Avvio.html`, poi ripeti i test.
+Dopo una modifica a `worker.mjs`, esegui `node scripts/sync-guide.mjs` per aggiornare la copia incorporata in `Avvio.html` e `Setup.html`, poi ripeti i test.

@@ -1,7 +1,11 @@
-import {test} from 'node:test'
+import {test as check} from 'node:test'
 import assert from 'node:assert/strict'
 import {existsSync, readFileSync} from 'node:fs'
-const page = new URL('../Avvio.html', import.meta.url)
+for (const [name, lang, organizationError, alias] of [
+  ['Avvio.html', 'it', /organizzazione/, 'Bug urgenti'], ['Setup.html', 'en', /organization/, 'Urgent bugs']
+]) {
+const test = (title, run) => check(name + ': ' + title, run)
+const page = new URL('../' + name, import.meta.url)
 const markup = existsSync(page) ? readFileSync(page, 'utf8') : ''
 const logic = markup.match(/<script id="config">([\s\S]*?)<\/script>/)?.[1]
 const getApi = () => {
@@ -21,7 +25,7 @@ test('l’organizzazione deve essere un nome semplice, senza URL o parametri',()
   const {makeSecret} = getApi()
   for (const value of ['', ' ', '-team', 'team-', '_team', 'team.1', 'team 1', 'è', 'a'.repeat(51),
     'https://dev.azure.com/contoso', 'contoso/Backend', 'contoso?x', 'contoso#1', '<script>', 'a\nb']) {
-    assert.throws(()=>makeSecret(value), /organizzazione/)
+    assert.throws(()=>makeSecret(value), organizationError)
   }
 })
 test('la guida separa le due configurazioni e mostra i comandi consentiti',()=>{
@@ -30,7 +34,7 @@ test('la guida separa le due configurazioni e mostra i comandi consentiti',()=>{
   assert.match(page, /<input[^>]*type="radio"[^>]*name="mode"[^>]*id="mode-fixed"/)
   assert.ok(page.includes('id="organization"'))
   assert.ok(page.includes('id="fixed-fields" hidden'))
-  for (const command of ['/add', '/list', '/remove Bug urgenti']) {
+  for (const command of ['/add', '/list', '/remove ' + alias, '/desc on ' + alias]) {
     assert.ok(page.includes('<code>' + command + '</code>'), command)
   }
 })
@@ -116,7 +120,22 @@ test('l’installazione manuale usa D1 e copia il cron dei comandi una volta al 
   assert.ok(page.includes('<code>DB</code>'))
   assert.ok(page.includes('D1'))
   assert.doesNotMatch(page,/Workers KV|<code>STATE<\/code>|0,30 \* \* \* \*/)
-  for (const setting of ['AZURE_PAT','TELEGRAM_TOKEN','PAIR_CODE','QUERIES','SHOW_TITLES','SHOW_LINKS','PAT_EXPIRES_ON','/status','/check']) {
+  for (const setting of ['AZURE_PAT','TELEGRAM_TOKEN','PAIR_CODE','QUERIES','BOT_LANGUAGE','SHOW_TITLES','SHOW_LINKS','PAT_EXPIRES_ON','/status','/check']) {
     assert.ok(page.includes('<code>' + setting + '</code>'), setting)
   }
+})
+test('la lingua dichiarata è quella della guida',()=>{
+  assert.ok(markup.includes('<html lang="' + lang + '">'))
+})
+}
+
+check('le due guide hanno la stessa struttura e lo stesso codice, cambiano solo i testi',()=>{
+  const [it, en] = ['Avvio.html', 'Setup.html'].map(name => readFileSync(new URL('../' + name, import.meta.url), 'utf8'))
+  const ids = page => [...page.matchAll(/ (?:id|data-copy|href)="[^"]*"/g)].map(m => m[0])
+  assert.deepEqual(ids(en), ids(it))
+  // Senza le stringhe tra apici il codice deve coincidere.
+  const code = page => page.slice(page.indexOf('<script id="config">')).replace(/'[^'\n]*'/g, "''")
+  assert.equal(code(en), code(it))
+  const text = en.replace(/sourceText\('[^']+'\)/, '')
+  assert.doesNotMatch(text, /[àèéìòù]|\b(?:Copia|Inserisci|query salvata|organizzazione|Scegli|Rimuovi)\b/)
 })

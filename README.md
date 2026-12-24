@@ -10,7 +10,7 @@ Get one private Telegram digest when work items enter your saved Azure Boards qu
 **Example** — Triage contains #101 and #102 at 09:00. At 09:30 it contains #102 and #103. The bot reports #103, even if the ticket was created last week. If #103 also enters Urgent, it appears under both aliases.
 
 ```text
-🎫 Nuovi ingressi
+🎫 New items
 
 Triage (1)
 #103
@@ -21,15 +21,17 @@ Urgent (2)
 
 The first successful read of each query records the existing items without reporting them as new. Edits, reordering and exits alone produce no digest. A ticket that leaves and returns counts again if the watcher observed its absence. Changes entirely between polls are invisible.
 
+The bot writes in **English** by default, or in **Italian** with [`BOT_LANGUAGE=it`](#optional-text-variables). The setup guide comes in both languages, [Setup.html](Setup.html) and [Avvio.html](Avvio.html).
+
 ## Quick start
 
-**Already using D1?** Deploy just the updated [worker.mjs](worker.mjs) to your existing Worker. Keep the same database, secrets and trigger. If you use KV, [upgrade in place](#upgrade-from-kv).
+**Already using D1?** Deploy just the updated [worker.mjs](worker.mjs) to your existing Worker. Keep the same database, secrets and trigger. If you use KV, [upgrade in place](#upgrade-from-kv). Versions without `BOT_LANGUAGE` always wrote in Italian: to keep it, set `BOT_LANGUAGE` to `it` before updating the code.
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) using `/newbot`. Leave webhooks off and keep other clients from polling this bot.
 2. Create an [Azure DevOps PAT](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops) for one organization with **Work Items → Read**. Set an expiration date. Choose saved **Flat list of work items** queries accessible through the [query by ID API](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/wiql/query-by-id?view=azure-devops-rest-7.1).
-3. Extract the ZIP and open **Avvio.html** locally. In this offline Italian guide, enter just your Azure DevOps organization name to add queries later via Telegram. For fixed queries, enter each alias and saved URL instead. Use **Copia QUERIES** and **Copia PAIR_CODE**. Keep the page open through pairing. Reloading generates a different code.
+3. Extract the ZIP and open **Setup.html** locally. In this offline guide, enter just your Azure DevOps organization name to add queries later via Telegram. For fixed queries, enter each alias and saved URL instead. Use **Copy QUERIES** and **Copy PAIR_CODE**. Keep the page open through pairing. Reloading generates a different code.
 4. Click **Deploy to Cloudflare** above. The [deployment flow](https://developers.cloudflare.com/workers/platform/deploy-buttons/) creates a copy of the repository in your Git account and provisions a dedicated D1 database bound as `DB`. Enter the four secrets below and finish deployment. If a prompt is missing, add the value as a **Secret** under **Settings → Variables and Secrets**.
-5. Immediately before or after deployment, use **Copia comando** to send `/start <PAIR_CODE>` with your actual code in a **private chat with your bot**. Keep the code private. Send `/status` after the first scheduled run. Once the bot replies, remove the `PAIR_CODE` secret and save.
+5. Immediately before or after deployment, use **Copy command** to send `/start <PAIR_CODE>` with your actual code in a **private chat with your bot**. Keep the code private. Send `/status` after the first scheduled run. Once the bot replies, remove the `PAIR_CODE` secret and save.
 
 | Cloudflare secret | Value |
 | --- | --- |
@@ -40,7 +42,7 @@ The first successful read of each query records the existing items without repor
 
 [.dev.vars.example](.dev.vars.example) lists the secret names for setup. Enter token values only in [Cloudflare Secrets](https://developers.cloudflare.com/workers/configuration/secrets/). Keep them out of the guide, chat, source files, logs and GitHub issues.
 
-**Manual setup** — Follow Avvio.html in the [Cloudflare dashboard](https://dash.cloudflare.com/). Deploy [worker.mjs](worker.mjs), bind a dedicated D1 database as `DB`, add the secrets and set one [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) to `* * * * *`. Pair as in step 5. The Worker creates the `watcher` table automatically. Keep workers.dev, preview URLs and Workers Traces disabled.
+**Manual setup** — Follow Setup.html in the [Cloudflare dashboard](https://dash.cloudflare.com/). Deploy [worker.mjs](worker.mjs), bind a dedicated D1 database as `DB`, add the secrets and set one [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) to `* * * * *`. Pair as in step 5. The Worker creates the `watcher` table automatically. Keep workers.dev, preview URLs and Workers Traces disabled.
 
 ## Commands and alerts
 
@@ -53,7 +55,7 @@ The Worker polls Telegram once a minute without a public HTTP endpoint. A new [C
 | `/add` | Show instructions. Include an alias and a saved query URL to start monitoring it. |
 | `/list` | List all aliases and show whether each comes from Cloudflare or Telegram, and whether descriptions are on. |
 | `/desc on Urgent bugs` | For new items in that query, also send the full description with its images. `/desc off` goes back to the alert only. |
-| `/remove Bug urgenti` | Stop monitoring a query added via chat. The saved Azure query stays intact. |
+| `/remove Urgent bugs` | Stop monitoring a query added via chat. The saved Azure query stays intact. |
 
 ### Full descriptions and images
 
@@ -68,6 +70,7 @@ After `/add` the bot asks whether you also want descriptions and shows two butto
 
 | Variable | Effect |
 | --- | --- |
+| `BOT_LANGUAGE` | Language of the bot messages. English by default, `it` for Italian. |
 | `SHOW_TITLES` | Set to `true` to include work item titles when available. Off by default. |
 | `SHOW_LINKS` | Set to `true` to make IDs clickable in Telegram. Off by default. |
 | `PAT_EXPIRES_ON` | Enter `YYYY-MM-DD` for one reminder on that UTC date. Update or remove it when rotating the token. Query failure alerts work independently of this setting. |
@@ -91,7 +94,7 @@ After **three consecutive failures**, the bot sends one Telegram alert for that 
 **From Telegram** — In the paired private chat, send one line with an alias of 1–32 letters, digits, spaces, hyphens or underscores followed by a standard `dev.azure.com` URL. Telegram sees the URL, so strip any parameters before sending.
 
 ```text
-/add Bug urgenti https://dev.azure.com/contoso/Backend/_queries/query/11111111-2222-4333-8444-555555555555
+/add Urgent bugs https://dev.azure.com/contoso/Backend/_queries/query/11111111-2222-4333-8444-555555555555
 ```
 
 The bot makes **one validation request** for each new query added with `/add`. If it fails, check the URL, access and flat list format, then send the command again. On success, the bot saves the query and confirms the existing count without alerting on those items. D1 stores the organization, project, query GUID and alias across restarts.
@@ -126,4 +129,4 @@ Pause the old trigger. In the **same Worker**, keep the original KV namespace bo
 
 Run `node --test` with Node.js 22.13 or later. Tests use built-in SQLite and simulated services. No installation or real credentials are required. GitHub Actions runs tests only. Monitoring starts after Cloudflare deployment and pairing.
 
-After editing `worker.mjs`, run `node scripts/sync-guide.mjs` to refresh the copy embedded in `Avvio.html`, then rerun the tests.
+After editing `worker.mjs`, run `node scripts/sync-guide.mjs` to refresh the copy embedded in `Setup.html` and `Avvio.html`, then rerun the tests.

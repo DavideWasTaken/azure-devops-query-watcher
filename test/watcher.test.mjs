@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../worker.mjs';
 
@@ -30,7 +31,7 @@ function setup(t, count = 2) {
   }
   const env = {
     AZURE_PAT: 'PAT_di_esempio', TELEGRAM_TOKEN: '4321:token_di_esempio',
-    QUERIES: JSON.stringify(queries), PAIR_CODE: code,
+    QUERIES: JSON.stringify(queries), PAIR_CODE: code, BOT_LANGUAGE: 'it',
     DB: {prepare}
   };
   const rig = {
@@ -1299,4 +1300,47 @@ test('Descrizione: un testo rifiutato come non valido non blocca i ticket succes
   assert.equal(s.messages.filter(m=>m.text.startsWith('📄 #7')).length,1);
   assert.match(s.messages.at(-1).text,/#8[\s\S]*Due/);
   assert.deepEqual(s.state().outbox,[]);
+});
+
+test('BOT_LANGUAGE: inglese se manca o non è riconosciuta, italiano con it', async t => {
+  for (const [value, title] of [
+    [undefined, 'Azure Boards status'], ['', 'Azure Boards status'], ['fr', 'Azure Boards status'],
+    ['en', 'Azure Boards status'], ['it', 'Stato Azure Boards'], [' IT ', 'Stato Azure Boards'], ['it-IT', 'Stato Azure Boards']
+  ]) await t.test(String(value), async t => {
+    const s = setup(t);
+    if (value === undefined) delete s.env.BOT_LANGUAGE;
+    else s.env.BOT_LANGUAGE = value;
+    s.updates.push(cmd('/status', 2));
+    await s.run([1], []);
+    assert.match(s.messages.at(-1).text, new RegExp(title));
+  });
+});
+
+test('in inglese comandi, avvisi, descrizioni ed errori non contengono testo italiano', async t => {
+  const s = setup(t);
+  delete s.env.BOT_LANGUAGE;
+  await s.run([1], []);
+  s.updates = [cmd('/desc', 2), cmd('/desc on Coda 1', 3), cmd('/remove', 4), cmd('/remove Coda 2', 5), cmd('/list', 6), cmd('/add', 7)];
+  s.tickets = {2: {'System.Title': 'Sample', 'System.Description': '<p>Hello</p>'}};
+  await s.run([1, 2], []);
+  s.updates = [cmd('/check', 8), cmd('/status', 9)];
+  await assert.rejects(s.run([1, 2], new Response('', {status: 404})), /HTTP 404/);
+  const time = s.next;
+  for (let i = 1; i < 4; i++) await s.tick(time - 1800000 + i * 60000).catch(() => {});
+  const all = s.messages.map(m => m.text ?? '').join('\n');
+  for (const expected of ['Use /desc on or /desc off', 'Descriptions are on for “Coda 1”', 'Use /remove followed', 'This is a fixed query',
+    ' · with description', 'Use /add Query name URL', '🎫 New items', 'Hello', 'Check completed', 'Last check · ',
+    'Query not found or not accessible', '⚠️ Read failed after 3 attempts']) {
+    assert.ok(all.includes(expected), expected + '\n---\n' + all);
+  }
+  assert.doesNotMatch(all, /[àèéìòù«»]|\b(?:Usa|Nessun\w*|Ultimo|Descrizion\w*|Nuovi|Lettura|Controllo|Ticket già)\b/);
+});
+
+test('le due lingue hanno gli stessi messaggi e nessuno è inutilizzato', () => {
+  const source = readFileSync(new URL('../worker.mjs', import.meta.url), 'utf8');
+  const texts = Function(/const texts = \{[\s\S]*?\n\};/.exec(source)[0] + '\nreturn texts;')();
+  const shape = table => Object.entries(table).map(([key, value]) => key + ':' + (value.length && typeof value === 'function' ? value.length : typeof value));
+  assert.deepEqual(shape(texts.en), shape(texts.it));
+  const used = new Set([...source.matchAll(/\bwords\.(\w+)/g)].map(m => m[1]));
+  assert.deepEqual([...used].sort(), Object.keys(texts.en).sort());
 });

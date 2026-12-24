@@ -1,6 +1,138 @@
 // Cloudflare Worker per Azure Boards. Solo trigger pianificato, nessun accesso HTTP.
 // D1: DB. Secrets: QUERIES, AZURE_PAT, TELEGRAM_TOKEN, PAIR_CODE (prima attivazione).
 
+// Messaggi del bot ed errori nei log. BOT_LANGUAGE=it sceglie l'italiano, altrimenti inglese.
+const texts = {
+  en: {
+    checkSettings: 'Check DB, AZURE_PAT and TELEGRAM_TOKEN.',
+    badExpiry: 'PAT_EXPIRES_ON needs a valid date in YYYY-MM-DD format.',
+    badQueries: 'QUERIES must contain the organization or a JSON array of 1 to 40 queries.',
+    badQuery: n => 'QUERIES has an invalid or duplicate entry at position ' + n,
+    unreachable: service => service + ' is unreachable or the request timed out.',
+    badResponse: service => service + ' returned an invalid response.',
+    unconfirmed: 'Telegram did not confirm the request.',
+    noPairCode: 'A valid PAIR_CODE is missing for the first pairing.',
+    badUpdates: 'Invalid Telegram updates.',
+    notFlatError: 'Check that the query returns a flat list of work items.',
+    badItem: 'Invalid work item.',
+    badChat: 'Invalid KV chat.',
+    leaseLost: 'The check expired. D1 state was not saved.',
+    network: 'Network error or timeout',
+    http401: 'Authentication rejected. Check that the PAT is valid',
+    http403: 'Access denied. Check permissions and company policies',
+    http404: 'Query not found or not accessible',
+    http429: 'Request limit reached',
+    http5xx: 'Temporary Azure error',
+    http4xx: 'Request rejected by Azure',
+    http3xx: 'Unexpected redirect',
+    unexpected: 'Unexpected response from Azure',
+    notFlat: 'Check that the query returns a flat list',
+    descUsage: 'Use /desc on or /desc off followed by the exact alias shown by /list.',
+    descOn: alias => 'Descriptions are on for “' + alias + '”. You will get the full text and images of new items.',
+    descOff: alias => 'Descriptions are off for “' + alias + '”. You will only get the alert.',
+    removeUsage: 'Use /remove followed by the exact alias shown by /list.',
+    fixedQuery: 'This is a fixed query. Edit QUERIES on Cloudflare to remove it.',
+    removed: alias => 'Stopped watching “' + alias + '”.',
+    addUsage: 'Use /add Query name URL with the dev.azure.com link of your organization. Never send tokens in chat.',
+    duplicate: 'That query or alias already exists. Check /list and any overlap with fixed queries.',
+    limit: 'You have reached the limit of 40 queries. Check /list.',
+    notAdded: reason => 'Query not added. ' + reason + '.',
+    added: (alias, count) => '✅ Added “' + alias + '”. Items already present · ' + count + '.\n' +
+      'Do you also want the description of new items? /desc on ' + alias,
+    noQueries: 'No queries. Use /add Query name URL.',
+    withDescription: ' · with description',
+    newItems: '🎫 New items',
+    externalImage: url => '[External image: ' + url + ']',
+    unsupportedImage: '[Unsupported image]',
+    imageName: 'image.png',
+    noDescription: 'No description.',
+    imageRefused: ' · Image rejected by Telegram. Open it on Azure DevOps.',
+    imageSize: ' · Image empty or over 20 MB. Open it on Azure DevOps.',
+    imageFailed: code => ' · Image not available' + code + '. Open it on Azure DevOps.',
+    descriptionFailed: reason => 'Description not available. ' + reason + '.',
+    down: n => '⚠️ Read failed after ' + n + ' attempts',
+    restored: n => '✅ Reads restored after at least ' + n + ' consecutive errors',
+    never: 'never',
+    statusTitle: '📋 Azure Boards status',
+    lastCheck: 'Last check · ',
+    lastSuccess: 'Last fully successful check · ',
+    totals: (total, errors) => 'Configured queries · ' + total + ' · Failing queries · ' + errors,
+    uncertain: when => '⚠️ Last uncertain delivery · ' + when + '. It is not resent automatically.',
+    descriptionsLeft: 'Descriptions to deliver · ',
+    unconfirmedItems: 'New items awaiting confirmation · ',
+    expiry: date => '⏰ PAT expiration set to ' + date + ' UTC. Renew the token and update the date.',
+    checkDone: (ok, total) => 'Check completed · ' + ok + '/' + total + ' queries succeeded.',
+    seeStatus: ' Details in /status.',
+    nothingNew: ' No new items.',
+    noneConfigured: 'No queries configured. Use /add Query name URL.'
+  },
+  it: {
+    checkSettings: 'Verifica DB, AZURE_PAT e TELEGRAM_TOKEN.',
+    badExpiry: 'PAT_EXPIRES_ON richiede una data valida nel formato AAAA-MM-GG.',
+    badQueries: 'QUERIES deve contenere l’organizzazione o da 1 a 40 query in formato JSON.',
+    badQuery: n => 'QUERIES contiene una voce non valida o duplicata in posizione ' + n,
+    unreachable: service => service + ' non raggiungibile o richiesta scaduta.',
+    badResponse: service => service + ' ha restituito una risposta non valida.',
+    unconfirmed: 'Telegram non ha confermato la richiesta.',
+    noPairCode: 'Manca un PAIR_CODE valido per il primo abbinamento.',
+    badUpdates: 'Aggiornamenti Telegram non validi.',
+    notFlatError: 'Verifica che la query restituisca un elenco semplice di ticket.',
+    badItem: 'Ticket non valido.',
+    badChat: 'Chat KV non valida.',
+    leaseLost: 'Controllo scaduto. Stato D1 non salvato.',
+    network: 'Errore di rete o timeout',
+    http401: 'Autenticazione rifiutata. Verifica la validità del PAT',
+    http403: 'Accesso negato. Verifica permessi e regole aziendali',
+    http404: 'Query non trovata o non accessibile',
+    http429: 'Limite di richieste raggiunto',
+    http5xx: 'Errore temporaneo di Azure',
+    http4xx: 'Richiesta rifiutata da Azure',
+    http3xx: 'Reindirizzamento inatteso',
+    unexpected: 'Risposta inattesa di Azure',
+    notFlat: 'Verifica che la query restituisca un elenco semplice',
+    descUsage: 'Usa /desc on oppure /desc off seguito dall’alias esatto indicato da /list.',
+    descOn: alias => 'Descrizione attiva per «' + alias + '». Riceverai testo completo e immagini dei nuovi ticket.',
+    descOff: alias => 'Descrizione disattivata per «' + alias + '». Riceverai solo l’avviso.',
+    removeUsage: 'Usa /remove seguito dall’alias esatto indicato da /list.',
+    fixedQuery: 'Query fissa. Modifica QUERIES su Cloudflare per rimuoverla.',
+    removed: alias => 'Monitoraggio interrotto per «' + alias + '».',
+    addUsage: 'Usa /add Nome query URL con il link dev.azure.com della tua organizzazione. Niente token in chat.',
+    duplicate: 'Query o alias già presente. Controlla /list e le eventuali sovrapposizioni con le query fisse.',
+    limit: 'Raggiunto il limite di 40 query. Controlla /list.',
+    notAdded: reason => 'Query non aggiunta. ' + reason + '.',
+    added: (alias, count) => '✅ Aggiunta «' + alias + '». Ticket già presenti · ' + count + '.\n' +
+      'Vuoi anche la descrizione dei nuovi ticket? /desc on ' + alias,
+    noQueries: 'Nessuna query. Usa /add Nome query URL.',
+    withDescription: ' · con descrizione',
+    newItems: '🎫 Nuovi ingressi',
+    externalImage: url => '[Immagine esterna: ' + url + ']',
+    unsupportedImage: '[Immagine non supportata]',
+    imageName: 'immagine.png',
+    noDescription: 'Nessuna descrizione.',
+    imageRefused: ' · Immagine rifiutata da Telegram. Aprila su Azure DevOps.',
+    imageSize: ' · Immagine vuota o oltre 20 MB. Aprila su Azure DevOps.',
+    imageFailed: code => ' · Immagine non disponibile' + code + '. Aprila su Azure DevOps.',
+    descriptionFailed: reason => 'Descrizione non disponibile. ' + reason + '.',
+    down: n => '⚠️ Lettura fallita dopo ' + n + ' tentativi',
+    restored: n => '✅ Lettura ripristinata dopo almeno ' + n + ' errori consecutivi',
+    never: 'mai',
+    statusTitle: '📋 Stato Azure Boards',
+    lastCheck: 'Ultimo controllo · ',
+    lastSuccess: 'Ultimo successo completo · ',
+    totals: (total, errors) => 'Query configurate · ' + total + ' · Query in errore · ' + errors,
+    uncertain: when => '⚠️ Ultima consegna incerta · ' + when + '. Nessun reinvio automatico.',
+    descriptionsLeft: 'Descrizioni in consegna · ',
+    unconfirmedItems: 'Ingressi in attesa di conferma · ',
+    expiry: date => '⏰ Scadenza PAT impostata al ' + date + ' UTC. Rinnova il token e aggiorna la data.',
+    checkDone: (ok, total) => 'Controllo completato · ' + ok + '/' + total + ' query riuscite.',
+    seeStatus: ' Dettagli in /status.',
+    nothingNew: ' Nessun nuovo ingresso.',
+    noneConfigured: 'Nessuna query configurata. Usa /add Nome query URL.'
+  }
+};
+// La lingua dipende solo dalla configurazione, uguale per tutte le esecuzioni dello stesso Worker.
+let words = texts.en;
+
 const guid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const validAlias = s => typeof s === 'string' && /^[\p{L}\p{N} _-]{1,32}$/u.test(s) && s.trim().length > 0;
 const folded = s => s.trim().toLowerCase();
@@ -10,12 +142,12 @@ const segment = s => typeof s === 'string' && s.length > 0 && s.length <= 256 &&
 
 function configuration(env) {
   if (!env.DB || !env.AZURE_PAT?.trim() || !/^\d+:[a-zA-Z0-9_-]+$/.test(env.TELEGRAM_TOKEN ?? '')) {
-    throw new Error('Verifica DB, AZURE_PAT e TELEGRAM_TOKEN.');
+    throw new Error(words.checkSettings);
   }
   const date = env.PAT_EXPIRES_ON;
   if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
       new Date(date).toISOString().slice(0, 10) !== date)) {
-    throw new Error('PAT_EXPIRES_ON richiede una data valida nel formato AAAA-MM-GG.');
+    throw new Error(words.badExpiry);
   }
   let queries;
   try { queries = JSON.parse(env.QUERIES); } catch { /* Errore generico senza dati privati. */ }
@@ -24,7 +156,7 @@ function configuration(env) {
     return {organization: queries.organization, fixed: []};
   }
   if (!Array.isArray(queries) || !queries.length || queries.length > 40) {
-    throw new Error('QUERIES deve contenere l’organizzazione o da 1 a 40 query in formato JSON.');
+    throw new Error(words.badQueries);
   }
   const ids = new Set(), aliases = new Set();
   for (const [i, q] of queries.entries()) {
@@ -32,7 +164,7 @@ function configuration(env) {
         q.organization.toLowerCase() !== queries[0].organization.toLowerCase() ||
         !validAlias(q.alias) || typeof q.id !== 'string' || !guid.test(q.id) ||
         ids.has(q.id.toLowerCase()) || aliases.has(folded(q.alias))) {
-      throw new Error('QUERIES contiene una voce non valida o duplicata in posizione ' + (i + 1));
+      throw new Error(words.badQuery(i + 1));
     }
     q.id = q.id.toLowerCase();
     q.alias = q.alias.trim();
@@ -49,7 +181,7 @@ async function request(service, url, init, read = response => response.json()) {
     // Non inoltrare le credenziali a un URL di reindirizzamento. Anche i 3xx falliscono sotto.
     response = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(15000) });
   } catch {
-    throw Object.assign(new Error(service + ' non raggiungibile o richiesta scaduta.'), {network: true});
+    throw Object.assign(new Error(words.unreachable(service)), {network: true});
   }
   const status = response.status;
   const unexpected = service === 'Azure DevOps' && (status === 203 || /text\/html/i.test(response.headers.get('content-type')));
@@ -64,22 +196,22 @@ async function request(service, url, init, read = response => response.json()) {
     throw Object.assign(new Error(service + ' HTTP ' + status), {status, retryAfter, rejected});
   }
   try { return await read(response); } catch {
-    throw Object.assign(new Error(service + ' ha restituito una risposta non valida.'), {status});
+    throw Object.assign(new Error(words.badResponse(service)), {status});
   }
 }
 
 // Il codice HTTP ha precedenza sul formato della risposta. Anche un 503 può essere HTML.
 function diagnosis({status, network}) {
-  if (network) return 'Errore di rete o timeout';
-  if (status === 401) return 'Autenticazione rifiutata. Verifica la validità del PAT';
-  if (status === 403) return 'Accesso negato. Verifica permessi e regole aziendali';
-  if (status === 404) return 'Query non trovata o non accessibile';
-  if (status === 429) return 'Limite di richieste raggiunto';
-  if (status === 408 || status >= 500) return 'Errore temporaneo di Azure';
-  if (status >= 400) return 'Richiesta rifiutata da Azure';
-  if (status >= 300) return 'Reindirizzamento inatteso';
-  if (status) return 'Risposta inattesa di Azure';
-  return 'Verifica che la query restituisca un elenco semplice';
+  if (network) return words.network;
+  if (status === 401) return words.http401;
+  if (status === 403) return words.http403;
+  if (status === 404) return words.http404;
+  if (status === 429) return words.http429;
+  if (status === 408 || status >= 500) return words.http5xx;
+  if (status >= 400) return words.http4xx;
+  if (status >= 300) return words.http3xx;
+  if (status) return words.unexpected;
+  return words.notFlat;
 }
 
 function nextAttempt(time, retryAfter) {
@@ -100,19 +232,19 @@ async function telegram(env, method, body) {
     body: upload ? body : JSON.stringify(body)
   });
   if (result?.ok !== true) {
-    throw Object.assign(new Error('Telegram non ha confermato la richiesta.'), {rejected: result?.ok === false});
+    throw Object.assign(new Error(words.unconfirmed), {rejected: result?.ok === false});
   }
   return result.result;
 }
 
 async function commands(env, state, time) {
   if (!state.chat && !/^[a-f0-9]{32}$/.test(env.PAIR_CODE ?? '')) {
-    throw new Error('Manca un PAIR_CODE valido per il primo abbinamento.');
+    throw new Error(words.noPairCode);
   }
   // Gli update scadono dopo 24 ore. Telegram può riassegnare numeri casuali dopo una lunga pausa.
   const offset = time - state.cursorTime < 86400000 ? state.offset : undefined;
   const updates = await telegram(env, 'getUpdates', {allowed_updates: ['message'], limit: 100, offset});
-  if (!Array.isArray(updates)) throw new Error('Aggiornamenti Telegram non validi.');
+  if (!Array.isArray(updates)) throw new Error(words.badUpdates);
   const messages = [];
   let cursor = offset ?? 0;
   for (const {update_id, message} of updates) {
@@ -187,25 +319,25 @@ async function manageQueries(env, config, state, requests) {
       const [, choice, name] = /^\/desc\s+(on|off)\s+(.+)$/i.exec(text) ?? [];
       const q = name && queries.find(item => folded(item.alias) === folded(name));
       if (!q) {
-        replies.push('Usa /desc on oppure /desc off seguito dall’alias esatto indicato da /list.');
+        replies.push(words.descUsage);
         continue;
       }
       answered = true;
       asking.delete(q.alias);
       if (choice.toLowerCase() === 'on') {
         state.descriptions[q.id] = true;
-        replies.push('Descrizione attiva per «' + q.alias + '». Riceverai testo completo e immagini dei nuovi ticket.');
+        replies.push(words.descOn(q.alias));
       } else {
         delete state.descriptions[q.id];
-        replies.push('Descrizione disattivata per «' + q.alias + '». Riceverai solo l’avviso.');
+        replies.push(words.descOff(q.alias));
       }
     } else if (text.startsWith('/remove')) {
       const alias = folded(text.slice('/remove'.length));
       const q = queries.find(item => folded(item.alias) === alias);
       if (!q) {
-        replies.push('Usa /remove seguito dall’alias esatto indicato da /list.');
+        replies.push(words.removeUsage);
       } else if (config.fixed.includes(q)) {
-        replies.push('Query fissa. Modifica QUERIES su Cloudflare per rimuoverla.');
+        replies.push(words.fixedQuery);
       } else {
         state.added = state.added.filter(item => item.id !== q.id);
         delete state.snapshots[q.id];
@@ -215,21 +347,21 @@ async function manageQueries(env, config, state, requests) {
         delete state.descriptions[q.id];
         asking.delete(q.alias);
         queries = activeQueries(config, state);
-        replies.push('Monitoraggio interrotto per «' + q.alias + '».');
+        replies.push(words.removed(q.alias));
       }
     } else if (text.startsWith('/add')) {
       const q = parseAddition(text, config.organization);
       if (!q) {
-        replies.push('Usa /add Nome query URL con il link dev.azure.com della tua organizzazione. Niente token in chat.');
+        replies.push(words.addUsage);
       } else if (config.fixed.some(item => conflicts(item, q)) ||
         state.added?.some(item => folded(item.organization) === folded(q.organization) && conflicts(item, q))) {
-        replies.push('Query o alias già presente. Controlla /list e le eventuali sovrapposizioni con le query fisse.');
+        replies.push(words.duplicate);
       } else if (queries.length >= 40) {
-        replies.push('Raggiunto il limite di 40 query. Controlla /list.');
+        replies.push(words.limit);
       } else {
         let ids;
         try { ids = await readIds(env, q); } catch (error) {
-          replies.push('Query non aggiunta. ' + diagnosis(error) + httpCode(error) + '.');
+          replies.push(words.notAdded(diagnosis(error) + httpCode(error)));
           continue;
         }
         state.added ??= [];
@@ -238,17 +370,16 @@ async function manageQueries(env, config, state, requests) {
         state.snapshots[q.id] = ids;
         delete state.pending[q.id];
         seeded.add(q.id);
-        replies.push('✅ Aggiunta «' + q.alias + '». Ticket già presenti · ' + ids.length + '.\n' +
-          'Vuoi anche la descrizione dei nuovi ticket? /desc on ' + q.alias);
+        replies.push(words.added(q.alias, ids.length));
         asking.add(q.alias);
       }
     }
   }
   if (requests.includes('/list')) {
-    if (!queries.length) replies.push('Nessuna query. Usa /add Nome query URL.');
+    if (!queries.length) replies.push(words.noQueries);
     for (const [label, items] of [['Cloudflare', config.fixed], ['Telegram', queries.slice(config.fixed.length)]]) {
       if (items.length) replies.push(label + ' (' + items.length + ')\n' + items.map(q => '• ' + q.alias +
-        (state.descriptions[q.id] ? ' · con descrizione' : '')).join('\n'));
+        (state.descriptions[q.id] ? words.withDescription : '')).join('\n'));
     }
   }
   // Elimina anche gli invii pendenti appena la query smette di essere monitorata.
@@ -273,7 +404,7 @@ async function readIds(env, q) {
   });
   if (result?.queryType !== 'flat' || !Array.isArray(result.workItems) ||
       result.workItems.some(item => !validId(item?.id))) {
-    throw new Error('Verifica che la query restituisca un elenco semplice di ticket.');
+    throw new Error(words.notFlatError);
   }
   return [...new Set(result.workItems.map(item => item.id))];
 }
@@ -303,7 +434,7 @@ async function digest(env, groups, notice = '') {
   if (!groups.length) return { text: notice };
   const showTitles = env.SHOW_TITLES === 'true';
   const showLinks = env.SHOW_LINKS === 'true';
-  let text = (notice ? notice + '\n\n' : '') + '🎫 Nuovi ingressi';
+  let text = (notice ? notice + '\n\n' : '') + words.newItems;
   const entities = [];
   const budget = Math.floor((4096 - text.length) / groups.length);
 
@@ -366,10 +497,10 @@ function imagePart(source, organization) {
   const url = decode(source).trim();
   const path = /^https:\/\/(?:dev\.azure\.com\/([^/?#]+)|([a-z0-9-]+)\.visualstudio\.com)\/(?:[^/?#]+\/){0,2}_apis\/wit\/attachments\/([a-f0-9-]{36})(?:\?([^#]*))?/i.exec(url);
   if (!path || folded(path[1] ?? path[2]) !== folded(organization) || !guid.test(path[3])) {
-    return /^https?:\/\//i.test(url) ? '[Immagine esterna: ' + url + ']' : '[Immagine non supportata]';
+    return /^https?:\/\//i.test(url) ? words.externalImage(url) : words.unsupportedImage;
   }
   const name = new URLSearchParams(path[4]).get('fileName')?.replace(/[^\p{L}\p{N} ._-]/gu, '_').slice(-100);
-  return {image: path[3].toLowerCase(), name: name || 'immagine.png'};
+  return {image: path[3].toLowerCase(), name: name || words.imageName};
 }
 
 // Testo e immagini nell'ordine in cui compaiono. Azure salva HTML oppure Markdown.
@@ -429,13 +560,13 @@ async function readDescription(env, organization, id) {
   // Senza progetto nel percorso, perché una query può includere ticket di altri progetti.
   const url = 'https://dev.azure.com/' + encodeURIComponent(organization) + '/_apis/wit/workitems/' + id + '?api-version=7.1';
   const result = await request('Azure DevOps', url, azureRead(env));
-  if (result?.id !== id || !result.fields) throw new Error('Ticket non valido.');
+  if (result?.id !== id || !result.fields) throw new Error(words.badItem);
   const {'System.Title': title, 'System.Description': description, 'Microsoft.VSTS.TCM.ReproSteps': steps} = result.fields;
   // Nei bug il testo sta di solito nei passaggi per riprodurre il problema.
   const parts = [description, steps].filter(s => typeof s === 'string')
     .flatMap(s => descriptionParts(s, organization));
   const header = '📄 #' + id + (typeof title === 'string' ? ' — ' + cleanTitle(title) : '');
-  const first = typeof parts[0] === 'string' ? parts.shift() : parts.length ? '' : 'Nessuna descrizione.';
+  const first = typeof parts[0] === 'string' ? parts.shift() : parts.length ? '' : words.noDescription;
   return [header + (first && '\n\n' + first), ...parts].flatMap(part => typeof part === 'string' ? splitText(part) : part);
 }
 
@@ -467,7 +598,7 @@ async function sendImage(env, chat, file, caption) {
       if (error.status !== 400 && error.status !== 413) throw error;
     }
   }
-  return sendText(env, chat, caption + ' · Immagine rifiutata da Telegram. Aprila su Azure DevOps.');
+  return sendText(env, chat, caption + words.imageRefused);
 }
 
 const sendText = (env, chat, text) => telegram(env, 'sendMessage', {
@@ -490,7 +621,7 @@ async function deliverDescriptions(env, organization, state, save, time, budget)
     let parts;
     try { parts = await readDescription(env, organization, item.id); } catch (error) {
       if (postponed(item, error)) continue;
-      parts = ['📄 #' + item.id + ' — Descrizione non disponibile. ' + diagnosis(error) + httpCode(error) + '.'];
+      parts = ['📄 #' + item.id + ' — ' + words.descriptionFailed(diagnosis(error) + httpCode(error))];
       item.part = 0;
     }
     const total = parts.filter(part => part.image).length;
@@ -503,10 +634,10 @@ async function deliverDescriptions(env, organization, state, save, time, budget)
         budget--;
         try {
           file = await fetchImage(env, organization, part);
-          text = caption + ' · Immagine vuota o oltre 20 MB. Aprila su Azure DevOps.';
+          text = caption + words.imageSize;
         } catch (error) {
           if (postponed(item, error)) continue tickets;
-          text = caption + ' · Immagine non disponibile' + httpCode(error) + '. Aprila su Azure DevOps.';
+          text = caption + words.imageFailed(httpCode(error));
         }
       }
       // Come per i riepiloghi, salva prima di inviare. Solo un rifiuto esplicito è ripetibile.
@@ -550,7 +681,7 @@ async function withState(env, run) {
       // Migrazione facoltativa dalla versione KV. Non scrivere più nel vecchio namespace.
       const legacy = await env.STATE?.get('telegram-chat');
       if (legacy != null) {
-        if (!validId(Number(legacy))) throw new Error('Chat KV non valida.');
+        if (!validId(Number(legacy))) throw new Error(words.badChat);
         state.chat = Number(legacy);
       }
       state.snapshots = await env.STATE?.get('snapshots', 'json') ?? {};
@@ -561,7 +692,7 @@ async function withState(env, run) {
       if (data === persisted) return;
       const result = await db.prepare('UPDATE watcher SET data=? WHERE id=1 AND lease=?')
         .bind(data, lease).run();
-      if (result.meta.changes !== 1) throw new Error('Controllo scaduto. Stato D1 non salvato.');
+      if (result.meta.changes !== 1) throw new Error(words.leaseLost);
       persisted = data;
     };
     await run(state, save);
@@ -636,11 +767,11 @@ function healthChanges(queries, {issues, reported}) {
   const lines = [];
   const next = {...reported};
   if (down.length) {
-    lines.push('⚠️ Lettura fallita dopo ' + maxAttempts + ' tentativi\n' + issueDetails(down, issues, false));
+    lines.push(words.down(maxAttempts) + '\n' + issueDetails(down, issues, false));
     for (const q of down) next[q.id] = true;
   }
   if (restored.length) {
-    lines.push('✅ Lettura ripristinata dopo almeno ' + maxAttempts + ' errori consecutivi\n' +
+    lines.push(words.restored(maxAttempts) + '\n' +
       restored.map(q => '• ' + q.alias).join('\n'));
     for (const q of restored) delete next[q.id];
   }
@@ -648,18 +779,18 @@ function healthChanges(queries, {issues, reported}) {
 }
 
 function statusText(state, total, delivering) {
-  const utc = ms => ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'mai';
+  const utc = ms => ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : words.never;
   const lines = [
-    '📋 Stato Azure Boards',
-    'Ultimo controllo · ' + utc(state.lastAttempt),
-    'Ultimo successo completo · ' + utc(state.lastSuccess),
-    'Query configurate · ' + total + ' · Query in errore · ' + state.errors
+    words.statusTitle,
+    words.lastCheck + utc(state.lastAttempt),
+    words.lastSuccess + utc(state.lastSuccess),
+    words.totals(total, state.errors)
   ];
-  if (state.uncertainAt) lines.push('⚠️ Ultima consegna incerta · ' + utc(state.uncertainAt) + '. Nessun reinvio automatico.');
-  if (state.outbox.length) lines.push('Descrizioni in consegna · ' + state.outbox.length);
+  if (state.uncertainAt) lines.push(words.uncertain(utc(state.uncertainAt)));
+  if (state.outbox.length) lines.push(words.descriptionsLeft + state.outbox.length);
   if (!delivering) {
     const count = Object.values(state.pending).reduce((n, ids) => n + ids.length, 0);
-    if (count) lines.push('Ingressi in attesa di conferma · ' + count);
+    if (count) lines.push(words.unconfirmedItems + count);
   }
   return lines.join('\n');
 }
@@ -729,7 +860,7 @@ async function tick(env, config, time, state, save) {
       if (state.pending[q.id]?.length) groups.push({...q, ids: state.pending[q.id]});
     }
     if (groups.length || state.warnDate) {
-      const expiry = state.warnDate ? '⏰ Scadenza PAT impostata al ' + state.warnDate + ' UTC. Rinnova il token e aggiorna la data.' : '';
+      const expiry = state.warnDate ? words.expiry(state.warnDate) : '';
       packets.push({payload: await digest(env, groups, expiry), alert: true});
     }
     const health = healthChanges(queries, state);
@@ -737,10 +868,10 @@ async function tick(env, config, time, state, save) {
   }
   state.errors = Object.keys(state.issues).length;
   if (forced && queries.length) {
-    const message = 'Controllo completato · ' + (queries.length - state.errors) + '/' + queries.length + ' query riuscite.';
-    append(message + (state.errors ? ' Dettagli in /status.' : !Object.keys(state.pending).length ? ' Nessun nuovo ingresso.' : ''));
+    const message = words.checkDone(queries.length - state.errors, queries.length);
+    append(message + (state.errors ? words.seeStatus : !Object.keys(state.pending).length ? words.nothingNew : ''));
   }
-  if (forced && !queries.length) append('Nessuna query configurata. Usa /add Nome query URL.');
+  if (forced && !queries.length) append(words.noneConfigured);
   if (requests.includes('/status')) {
     append(statusText(state, queries.length, due));
     append(issueDetails(queries, state.issues, true));
@@ -785,6 +916,7 @@ async function tick(env, config, time, state, save) {
 
 export default {
   async scheduled(event, env) {
+    words = /^it/i.test(env.BOT_LANGUAGE?.trim() ?? '') ? texts.it : texts.en;
     const config = configuration(env);
     await withState(env, (state, save) => tick(env, config, event.scheduledTime, state, save));
   }
