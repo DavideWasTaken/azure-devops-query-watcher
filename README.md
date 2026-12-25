@@ -62,6 +62,7 @@ The Worker polls Telegram once a minute without a public HTTP endpoint. A new [C
 After `/add` the bot asks whether you also want descriptions and shows two buttons that send `/desc on` or `/desc off`. Until you turn them on you only get the alert. The command also works for existing and fixed queries.
 
 - The description follows the digest. **The whole text is sent**. If it exceeds Telegram's limit it continues in the next messages. For bugs it also includes the repro steps.
+- **Descriptions and images can be copied**, for example to paste them into Claude Code. Each text message is a single block, so you can copy it whole. Links inside it are plain text. Unlike the digest, these messages can also be forwarded and saved.
 - **Attached images arrive in the order of the text**, up to 20 MB each. Images hosted outside your Azure DevOps organization appear as links, because the Worker only sends the PAT to your organization.
 - When there is a lot of content, delivery continues over the following minutes to respect the [50 requests per invocation](https://developers.cloudflare.com/workers/platform/limits/) of the free plan. `/status` shows how many descriptions are left and `/desc off` cancels the queued ones for that query.
 - An item present in several queries with descriptions is sent once. If a read fails three times you get a notice in place of the content.

@@ -591,7 +591,6 @@ async function sendImage(env, chat, file, caption) {
   for (const [method, field] of [['sendPhoto','photo'], ['sendDocument','document']].slice(photo ? 0 : 1)) {
     const form = new FormData();
     form.set('chat_id', String(chat));
-    form.set('protect_content', 'true');
     form.set('caption', caption);
     form.set(field, file, file.name);
     try { return await telegram(env, method, form); } catch (error) {
@@ -601,8 +600,11 @@ async function sendImage(env, chat, file, caption) {
   return sendText(env, chat, caption + words.imageRefused);
 }
 
-const sendText = (env, chat, text) => telegram(env, 'sendMessage', {
-  chat_id: chat, text, protect_content: true, link_preview_options: {is_disabled: true}
+// Senza protect_content, che su Telegram impedisce di copiare testo e immagini.
+// Il blocco pre permette di copiare l'intero messaggio con un tocco.
+const sendText = (env, chat, text, copyable = false) => telegram(env, 'sendMessage', {
+  chat_id: chat, text, link_preview_options: {is_disabled: true},
+  ...(copyable && {entities: [{type: 'pre', offset: 0, length: text.length}]})
 });
 
 // Consegna le descrizioni in coda entro il budget di richieste del ciclo e riprende dal punto
@@ -648,7 +650,7 @@ async function deliverDescriptions(env, organization, state, save, time, budget)
       budget -= file ? 4 : 2;
       await new Promise(resolve => setTimeout(resolve, 1100));
       try {
-        await (file ? sendImage(env, state.chat, file, caption) : sendText(env, state.chat, text));
+        await (file ? sendImage(env, state.chat, file, caption) : sendText(env, state.chat, text, !part.image));
       } catch (error) {
         // Un contenuto non valido lo resterebbe anche al prossimo invio e bloccherebbe la coda.
         if (error.rejected && error.status !== 400) item.part = i;

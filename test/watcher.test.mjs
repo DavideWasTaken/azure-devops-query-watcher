@@ -1114,7 +1114,9 @@ test('Descrizione: solo per le query scelte, dopo l’avviso, senza conservarla 
   assert.equal(s.messages.length,2);
   assert.match(s.messages[0].text,/#7[\s\S]*#8/);
   assert.equal(s.messages[1].text,'📄 #7 — Nuovo campo\n\nTesto riservato');
-  assert.equal(s.messages[1].protect_content,true);
+  assert.equal(s.messages[0].protect_content,true);
+  assert.ok(!('protect_content' in s.messages[1]));
+  assert.deepEqual(s.messages[1].entities,[{type:'pre',offset:0,length:s.messages[1].text.length}]);
   assert.equal(s.calls.filter(c=>/workitems\/8/.test(c.url)).length,0);
   assert.deepEqual(s.state().outbox,[]);
   assert.doesNotMatch(JSON.stringify(s.state()),/riservato|Nuovo campo/);
@@ -1145,6 +1147,7 @@ test('Descrizione: un testo lunghissimo arriva tutto, in più messaggi entro il 
   const texts=s.messages.slice(1).map(m=>m.text);
   assert.ok(texts.length>8);
   assert.ok(texts.every(x=>x.length<=4096 && x.isWellFormed()));
+  assert.ok(s.messages.slice(1).every(m=>m.entities[0].length===m.text.length));
   const all=texts.join(' ');
   for (const w of words) assert.ok(all.includes(w),w);
   assert.equal(all.match(/😀/g).length,5080);
@@ -1157,7 +1160,7 @@ test('Descrizione: immagini nell’ordine del testo, scaricate con il PAT e cari
   assert.deepEqual(s.messages.slice(1).map(m=>m.text),
     ['📄 #7 — Nuovo campo\n\nPrima','#7 · 1/2','Mezzo','#7 · 2/2','Fine']);
   assert.deepEqual(s.uploads.map(u=>[u.method,u.form.photo.name,u.form.photo.size,u.form.chat_id,u.form.protect_content]),
-    [['sendPhoto','schermata1.png',3,'123','true'],['sendPhoto','schermata2.png',4,'123','true']]);
+    [['sendPhoto','schermata1.png',3,'123',undefined],['sendPhoto','schermata2.png',4,'123',undefined]]);
   const reads=s.calls.filter(c=>c.url.pathname.includes('/attachments/'));
   assert.ok(reads.every(c=>c.init.headers.Authorization && c.init.redirect==='manual'));
   assert.ok(s.calls.filter(c=>c.url.hostname==='api.telegram.org').every(c=>!c.init.headers?.Authorization));

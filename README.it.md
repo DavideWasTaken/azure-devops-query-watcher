@@ -60,6 +60,7 @@ Il Worker verifica i comandi su Telegram ogni minuto senza esporre un indirizzo 
 Dopo `/add` il bot chiede se vuoi anche la descrizione e mostra due pulsanti che inviano `/desc on` oppure `/desc off`. Finché non la attivi ricevi solo l’avviso. Il comando vale anche per le query già presenti e per quelle fisse.
 
 - La descrizione segue il riepilogo. **Il testo arriva tutto**. Se supera il limite di Telegram prosegue nei messaggi successivi. Per i bug include anche i passaggi per riprodurre il problema.
+- **Descrizioni e immagini si possono copiare**, per esempio per incollarle in Claude Code. Ogni messaggio di testo è un blocco unico, così lo copi per intero. I link al suo interno sono testo semplice. A differenza del riepilogo, questi messaggi si possono anche inoltrare e salvare.
 - **Le immagini allegate arrivano nell’ordine del testo**, fino a 20 MB ciascuna. Quelle ospitate fuori dalla tua organizzazione Azure DevOps compaiono come link, perché il Worker invia il PAT solo alla tua organizzazione.
 - Se i contenuti sono tanti la consegna continua nei minuti successivi, per rispettare le [50 richieste per esecuzione](https://developers.cloudflare.com/workers/platform/limits/) del piano gratuito. `/status` mostra quante descrizioni restano e `/desc off` annulla quelle in coda per la query.
 - Un ticket presente in più query con descrizione arriva una volta sola. Se una lettura fallisce tre volte ricevi un avviso al posto del contenuto.
