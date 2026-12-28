@@ -3,7 +3,7 @@
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/DavideWasTaken/azure-devops-query-watcher)
 
 [![Tests](https://github.com/DavideWasTaken/azure-devops-query-watcher/actions/workflows/test.yml/badge.svg)](https://github.com/DavideWasTaken/azure-devops-query-watcher/actions/workflows/test.yml)
-[Italiano](README.it.md) · [Download ZIP](https://github.com/DavideWasTaken/azure-devops-query-watcher/archive/refs/heads/main.zip)
+[Italiano](README.it.md) · [MIT License](LICENSE) · [Download ZIP](https://github.com/DavideWasTaken/azure-devops-query-watcher/archive/refs/heads/main.zip)
 
 Get one private Telegram digest when work items enter your saved Azure Boards queries. A Cloudflare Worker checks the queries every 30 minutes, even when your computer is off.
 

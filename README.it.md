@@ -3,7 +3,7 @@
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/DavideWasTaken/azure-devops-query-watcher)
 
 [![Test](https://github.com/DavideWasTaken/azure-devops-query-watcher/actions/workflows/test.yml/badge.svg)](https://github.com/DavideWasTaken/azure-devops-query-watcher/actions/workflows/test.yml)
-[English](README.md) · [Scarica lo ZIP](https://github.com/DavideWasTaken/azure-devops-query-watcher/archive/refs/heads/main.zip)
+[English](README.md) · [Licenza MIT](LICENSE) · [Scarica lo ZIP](https://github.com/DavideWasTaken/azure-devops-query-watcher/archive/refs/heads/main.zip)
 
 Ricevi un unico riepilogo nella tua chat privata Telegram quando nuovi ticket entrano nelle query salvate di Azure Boards. Un Worker su Cloudflare controlla le query ogni 30 minuti, anche a PC spento.
 
